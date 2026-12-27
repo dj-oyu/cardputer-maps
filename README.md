@@ -8,8 +8,9 @@ you browse another area. Press K for Kanto, B for Hokkaido, S for Sapporo
 Station and Enter to return to the Tokyo fix. J opens Japan and M lists maps.
 
 The optional local preview has eight regional overviews and two detailed
-station areas. Tokyo includes a pedestrian graph and optional PLATEAU
-building boxes. Both detailed areas support offline place search. The
+station areas. Both cities support place search, saved destinations and
+walking directions. Tokyo also has route simulation and optional PLATEAU
+building boxes. The
 formats are experimental. Coverage and [limits](docs/modules/maps-regions.md)
 vary by area. The receiver is simulated even on the physical device.
 
@@ -29,9 +30,10 @@ that tree with its normal strict kernel build. Use the OS headers there.
 The subset of MIT-licensed headers here supports independent compilation
 and host tests. No OS binary or firmware is included.
 
-The optional TinyGL building layer uses glVertex2f and glColor3ub.
-It falls back to CPU drawing where these calls are absent. QPU scoring
-requires the matching VC compute driver. NEON is the default. The QEMU
+Press **3** to compare direct V3D building rendering with CPU drawing,
+then hide the buildings. Use **4** to toggle road triangles separately. QEMU skips V3D. Press **Q** to cycle city geometry through NEON, QPU and CPU.
+Multi-worker projection and search require the matching CardputerOS VC
+driver. Search defaults to NEON and geometry defaults to CPU. The QEMU
 integration script belongs in the OS tests/integration directory.
 No hardware timings have been established.
 

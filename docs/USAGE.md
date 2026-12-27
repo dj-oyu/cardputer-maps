@@ -7,18 +7,37 @@ E and N are metres from the map origin. The default view is north up.
 
 For Tokyo Station, follow the [local setup](modules/maps.md#private-tokyo-test-image).
 The private SD image uses OpenStreetMap streets with a simulated walk towards
-Kokyo Gaien. Press **3** to toggle approximate PLATEAU building boxes when loaded.
-Tokyo / GL indicates the TinyGL overlay. Tokyo / 3D indicates CPU drawing.
+Kokyo Gaien. Press **3** to cycle through approximate PLATEAU building boxes
+when loaded. The sequence is Tokyo V3D, Tokyo CPU, then off.
+QEMU and devices without V3D skip the first mode. **Q** in Tokyo or Sapporo
+cycles city geometry and visibility checks through NEON, QPU and CPU.
+The small NEON or QPU label indicates acceleration. **3** controls building
+drawing independently. **4** toggles V3D road triangles in either city.
+Road drawing starts on CPU. QEMU keeps road drawing on CPU and falls back
+to CPU when QPU is selected.
 
 * **M** opens the [regional atlas](modules/maps-regions.md) when installed.
   **J**, **K** and **B** jump to Japan, Kanto and Hokkaido. **S** from the
   overview opens Sapporo Station. Press **S** again for nearby places.
+  In Sapporo, **A** sets the start at the crosshair. **W** sets or clears
+  a destination and **D** fits the walk. The default start is the station.
   **Enter** returns to the Tokyo fix, **Esc** restores the previous local view.
+* **Y** opens saved places in either city. Save the destination or, with
+  no pin, the map centre. Enter a name, then select a saved item to use
+  it as a destination or remove it. These files stay on the SD card.
+* **L** opens walking details in either city. Select a bend to centre it.
+  The estimated time assumes 80 metres per minute. The start and end gaps
+  are straight-line offsets from the mapped path, excluded from the estimate.
+* **P** starts a new Tokyo simulation along the selected walking path,
+  from its first mapped point to its last. This resets the trail. **R**
+  restores the original Tokyo walk. Changing the pin changes directions
+  while the simulation continues until you press **P** again or reset.
 * Pan with the arrows, zoom in/out with **I/O** and press **Enter** to follow again.
 * **U** switches between north up and course up (H-UP). The red dot on the
   compass points north. Panning follows the screen axes in either mode.
 * **S** searches for a name or type such as `cafe`. Enter an empty query
-  for nearby places. Use arrows and **Enter** to select a destination.
+  for nearby places. Empty city queries use the selected backend to compute
+  squared distances. Use arrows and **Enter** to select a destination.
 * **V** selects text, NEON or experimental QPU scoring for the current session.
   NEON is the default on a Tokyo card with matching `vectors.bin`. Try `snack`
   or `coffee break`. Literal matches come first. Unrecognized queries use
@@ -28,7 +47,7 @@ Tokyo / GL indicates the TinyGL overlay. Tokyo / 3D indicates CPU drawing.
   (PIN) with a Tokyo graph. Without a pin, **D** routes to the map centre.
   The purple path connects nearby graph vertices, excluding gaps between
   the endpoints and the walkable network. NO PATH means routing failed.
-  The simulated receiver continues on its original trip.
+  The simulated receiver stays on its current trip until **P** or **R**.
 * **TILE** indicates that the indexed street layer is active.
 * **Space** pauses or resumes. **N** pauses and steps one simulated second.
   **T** cycles 8x, 32x and 1x. **R** restarts and clears the pin and track.
@@ -39,6 +58,7 @@ Tokyo / GL indicates the TinyGL overlay. Tokyo / 3D indicates CPU drawing.
 The UTF-8 console accepts `mapvec neon こーひーでひとやすみ` and
 `mapvec qpu coffee`. These commands show up to five results relative to
 the map origin. On hardware, stop graphics jobs and run `mapvec bench coffee`
-to check all scores and compare five scans per backend. See the
+to compare five scans per worker limit. For street and building transforms
+run `mapgeom tokyo`, `mapgeom sapporo` or `mapgeom plateau`. See the
 [benchmark guide](modules/maps.md#vector-search-and-benchmark).
 QEMU reports QPU unavailable.

@@ -20,12 +20,13 @@ def walkable(t):
             and t.get("oneway:foot", "no") == "no")
 
 
-def convert(path):
+def convert(path, sapporo=False):
+    lon, lat, dx = (141.3509,43.0686,81460) if sapporo else (139.764,35.6812,90400)
     root = ET.parse(path).getroot()
     nodes = {}
     for node in root.findall("node"):
-        x = round((float(node.get("lon")) - 139.764) * 90400)
-        y = round((float(node.get("lat")) - 35.6812) * 110940)
+        x = round((float(node.get("lon")) - lon) * dx)
+        y = round((float(node.get("lat")) - lat) * 110940)
         if abs(x) > 700 or abs(y) > 530:
             continue
         t = tags(node)

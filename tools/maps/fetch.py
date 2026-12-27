@@ -79,7 +79,7 @@ def main():
         from japan import prepare, AREAS
         prepare(args.offline)
         layers.extend("jp/"+area[0].lower() for area in AREAS)
-        layers.extend(["jp/sapporo", "jp/places", "jp/vectors"])
+        layers.extend(["jp/sapporo", "jp/places", "jp/vectors", "jp/graph"])
     if args.image:
         cmd = [sys.executable, "tools/mkimage.py", "--emu", "-B", str(CACHE),
                "-o", str(CACHE / "local.img")]

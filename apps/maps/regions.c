@@ -2,6 +2,9 @@
 #include "polygon.h"
 #include "places.h"
 #include "tokyo.h"
+#include "routing.h"
+#include "steps.h"
+#include "saved.h"
 #include <cz/kernel.h>
 #include <cz/mem.h>
 #include <cz/ui.h>
@@ -22,7 +25,56 @@ static int area = -1;
 static u8 *data;
 static size_t size;
 static bool selected;
-static cz_map_point_t pin;
+static cz_map_point_t pin, start, walk[512];
+static char *network;
+static size_t network_bytes;
+static int points, metres;
+
+static void plan(void)
+{
+    points = 0;
+    if (!selected) return;
+    if (!network) {
+        const char *file = "/sd/maps/jp/graph.bin";
+        cz_stat_t st;
+        if (cz_stat(file,&st)<0 || st.size>512*1024 ||
+            cz_read_file(file,&network,&network_bytes)<0) {
+            cz_ui_toast("Install jp/graph.bin for walking",1800);
+            return;
+        }
+    }
+    points = cz_map_preview((u8 *)network,network_bytes,start,pin,walk,CZ_ARRAY_SIZE(walk),&metres);
+    if (points <= 0) {
+        cz_ui_toast(points == -CZ_EINVAL ? "Invalid walking graph" : "No nearby path",1600);
+        return;
+    }
+    int l=start.east, r=l, b=start.north, t=b;
+    for (int i=0; i<=points; ++i) {
+        cz_map_point_t q=i==points ? pin : walk[i];
+        l=CZ_MIN(l,q.east); r=CZ_MAX(r,q.east);
+        t=CZ_MAX(t,q.north); b=CZ_MIN(b,q.north);
+    }
+    camera_t *v=&cameras[MAP_SAPPORO];
+    *v=(camera_t){(l+r)/2,(t+b)/2,1};
+    while (v->scale<16 && (r-l>270*v->scale || t-b>70*v->scale)) v->scale*=2;
+}
+
+static void draw_plan(void)
+{
+    for (int w=5; w>=3; w-=2) {
+        for (int i=1; i<points; ++i) {
+            cz_map_pixel_t a=cz_map_pixel(walk[i-1].east,walk[i-1].north);
+            cz_map_pixel_t b=cz_map_pixel(walk[i].east,walk[i].north);
+            cz_gfx_line_w(a.x,a.y,b.x,b.y,w,w==5 ? CZ_WHITE : CZ_RGB(132,49,199));
+        }
+    }
+    cz_map_pixel_t p=cz_map_pixel(start.east,start.north);
+    cz_gfx_circle(p.x,p.y,7,INK,true);
+    cz_gfx_text(p.x-3,p.y-4,"A",&cz_font_6x8,MINT,INK);
+    cz_gfx_hline(154,87,13,INK);
+    cz_gfx_vline(160,81,13,INK);
+}
+
 static int word(const u8 *d) { return (i16)(d[0] | (d[1]<<8)); }
 
 bool cz_map_region_active(void) { return area >= 0; }
@@ -85,6 +137,17 @@ void cz_map_region_close(void)
     if (data) cz_free(data);
     data = NULL;
     area = -1;
+    if (network) cz_free(network);
+    network = NULL;
+}
+
+void cz_map_region_reset(void)
+{
+    cz_map_region_close();
+    memset(cameras,0,sizeof cameras);
+    selected=false;
+    start=(cz_map_point_t){0,0};
+    points=0;
 }
 
 static cz_map_pixel_t screen(int x, int y)
@@ -157,6 +220,7 @@ void cz_map_region_draw(const cz_map_nav_t *nav)
     if (cz_map_sapporo()) {
         cz_map_camera((cz_map_point_t){v.x,v.y},v.scale,0);
         cz_map_remote_city(data,size);
+        draw_plan();
         if (selected) {
             cz_map_pixel_t q=cz_map_pixel(pin.east,pin.north);
             cz_gfx_circle(q.x,q.y,6,CZ_WHITE,true);
@@ -173,14 +237,23 @@ void cz_map_region_draw(const cz_map_nav_t *nav)
     cz_gfx_set_clip(&old);
     cz_gfx_fill_rect(0,CZ_UI_APP_Y,320,34-CZ_UI_APP_Y,INK);
     cz_gfx_text(6,15,names[area],&cz_font_8x16,MINT,INK);
+    if (cz_map_sapporo()) cz_gfx_text(82,19,cz_map_projection(false),&cz_font_6x8,MINT,INK);
+    if (cz_map_sapporo() && cz_map_gpu_roads()) cz_gfx_text(115,19,"V3D",&cz_font_6x8,MINT,INK);
     if (area==MAP_JAPAN) cz_gfx_text(65,19,"N 39 deg right",&cz_font_6x8,CZ_WHITE,INK);
     snprintf(buf,sizeof buf,"SIM %s %02u:%02u",!cz_map_tokyo() ? "DEMO" :
              cz_map_live(nav) ? "Tokyo" : "Lost",nav->second/60,nav->second%60);
     cz_gfx_text_right(314,15,buf,&cz_font_8x16,CZ_WHITE,INK);
     cz_gfx_fill_rect(0,140,320,30,INK);
+    if (cz_map_sapporo()) {
+        if (points>0) snprintf(buf,sizeof buf,"PLAN   Walk %d m",metres);
+        else snprintf(buf,sizeof buf,"%s",selected ? "PLAN   No path" : "PLAN   S Find");
+        cz_gfx_text(6,141,buf,&cz_font_8x16,MINT,INK);
+        cz_gfx_text_right(314,141,"A Start   W Pin",&cz_font_8x16,CZ_WHITE,INK);
+        cz_gfx_text(6,159,"S Find  Y Saved  D Walk  L Steps  I/O Zoom  Enter GPS",&cz_font_6x8,CZ_WHITE,INK);
+        return;
+    }
     cz_gfx_text(6,141,"J Japan   K Kanto   B Hokkaido   M Maps",&cz_font_8x16,MINT,INK);
-    cz_gfx_text(6,159,cz_map_sapporo() ? "S Find   Arrows Pan   I/O Zoom   Enter GPS" :
-              "S Sapporo   Arrows Pan   I/O Zoom   Enter GPS",&cz_font_6x8,CZ_WHITE,INK);
+    cz_gfx_text(6,159,"S Sapporo   Arrows Pan   I/O Zoom   Enter GPS",&cz_font_6x8,CZ_WHITE,INK);
 }
 
 void cz_map_region_key(int key, int backend)
@@ -195,16 +268,51 @@ void cz_map_region_key(int key, int backend)
     if (key==CZ_KEY_B) { cz_map_region_open(MAP_HOKKAIDO); return; }
     if (area<0) return;
     camera_t *v=&cameras[area];
+    if (cz_map_sapporo()) {
+        if (key==CZ_KEY_4) { cz_map_toggle_roads(); return; }
+        if (key==CZ_KEY_Q) {
+            cz_map_projection(true);
+            return;
+        }
+        if (key==CZ_KEY_Y) {
+            cz_map_point_t p=selected ? pin : (cz_map_point_t){v->x,v->y};
+            if (cz_map_saved(true,selected,p,&pin)) {
+                selected=true;
+                v->x=pin.east;
+                v->y=pin.north;
+                plan();
+            }
+            return;
+        }
+        if (key==CZ_KEY_L) {
+            cz_map_point_t focus;
+            if (cz_map_inspect(walk,points,metres,start,pin,&focus))
+                *v=(camera_t){focus.east,focus.north,1};
+            return;
+        }
+        if (key==CZ_KEY_A) {
+            start=(cz_map_point_t){v->x,v->y};
+            plan();
+            return;
+        }
+        if (key==CZ_KEY_W || key==CZ_KEY_D) {
+            if (!selected) pin=(cz_map_point_t){v->x,v->y};
+            selected=key==CZ_KEY_D || !selected;
+            plan();
+            return;
+        }
+    }
     if (key==CZ_KEY_S) {
         if (!cz_map_sapporo()) cz_map_region_open(MAP_SAPPORO);
         else if (cz_map_choose((cz_map_point_t){v->x,v->y},&pin,backend)) {
             v->x=pin.east; v->y=pin.north; selected=true;
+            plan();
         }
         return;
     }
     if (key==CZ_KEY_ESC || key==CZ_KEY_ENTER) { cz_map_region_close(); return; }
     if (key==CZ_KEY_I) v->scale=CZ_MAX(cz_map_sapporo()?1:250,(v->scale+1)/2);
-    if (key==CZ_KEY_O) v->scale=CZ_MIN(cz_map_sapporo()?8:20000,v->scale*2);
+    if (key==CZ_KEY_O) v->scale=CZ_MIN(cz_map_sapporo()?16:20000,v->scale*2);
     int dx=((key==CZ_KEY_RIGHT)-(key==CZ_KEY_LEFT))*32;
     int dy=((key==CZ_KEY_UP)-(key==CZ_KEY_DOWN))*24;
     if (cz_map_sapporo()) {

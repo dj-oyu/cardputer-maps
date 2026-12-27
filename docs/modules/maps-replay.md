@@ -7,6 +7,13 @@ divided by 8 m/s in Port Azure or 1.5 m/s in Tokyo, rounded to whole seconds so 
 `cz_map_feed`. Seeking is deterministic. At and after arrival the same
 stationary fix is returned.
 
+Pressing P copies the current walking path into a separate buffer of up to
+512 points so rerouting cannot change an ongoing trip. Only paths fitting
+the 1,536-sample trail are accepted. The simulated receiver starts on the
+first mapped vertex and stops on the last. For that destination, remaining
+distance starts at the current fix on the replay segment. A new destination
+uses graph routing from the fix until a new walk starts. R and app exit discard the copy.
+
 Each sample contains checksummed GNRMC and GNGGA sentences with CRLF endings.
 Time starts at noon UTC on 1 January 2026. Course and speed follow the
 outgoing leg. Altitude, dilution and satellite count are synthetic constants.

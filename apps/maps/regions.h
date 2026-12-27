@@ -3,6 +3,7 @@
 
 enum { MAP_JAPAN, MAP_KANTO, MAP_HOKKAIDO, MAP_SAPPORO = 9 };
 bool cz_map_region_open(int id);
+void cz_map_region_reset(void);
 void cz_map_region_close(void);
 bool cz_map_region_active(void);
 bool cz_map_sapporo(void);

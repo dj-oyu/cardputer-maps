@@ -33,10 +33,12 @@ static bool matches(const char *name, const char *tags, const char *q)
 }
 
 static int insert(cz_map_place_t *out, int used, int cap, cz_map_point_t origin,
-                  int x, int y, const char *name, int relevance)
+                  int x, int y, const char *name, int relevance, int d)
 {
-    int dx = origin.east-x, dy = origin.north-y;
-    int d = dx*dx + dy*dy;
+    if (d<0) {
+        int dx = origin.east-x, dy = origin.north-y;
+        d = dx*dx + dy*dy;
+    }
     int at = used;
     while (at > 0 && (out[at-1].relevance < relevance ||
             (out[at-1].relevance == relevance && out[at-1].distance2 > d))) --at;
@@ -55,6 +57,12 @@ int cz_map_places(const u8 *data, size_t size, const char *query, cz_map_point_t
 
 int cz_map_rank(const u8 *data, size_t size, const char *query, cz_map_point_t origin,
                 const float *scores, cz_map_place_t *out, int capacity)
+{
+    return cz_map_rank_distances(data,size,query,origin,scores,NULL,out,capacity);
+}
+
+int cz_map_rank_distances(const u8 *data, size_t size, const char *query, cz_map_point_t origin,
+                          const float *scores, const float *distances, cz_map_place_t *out, int capacity)
 {
     if (!data || !query || !out || capacity <= 0 || size < 132 || size > MAX_BYTES ||
         origin.east < -2048 || origin.east > 2048 || origin.north < -2048 || origin.north > 2048 ||
@@ -75,7 +83,9 @@ int cz_map_rank(const u8 *data, size_t size, const char *query, cz_map_point_t o
         if (literal || sim >= 0.30f) {
             /* Keep literal matches first, then cosine bands, nearest within each band. */
             int relevance = literal ? 101 : (int)(sim*100+0.5f);
-            used = insert(out,used,capacity,origin,x,y,name,relevance);
+            float d=distances ? distances[(i-4)/128] : -1;
+            if (distances && !(d>=0 && d<=16000000)) return -CZ_EIO;
+            used = insert(out,used,capacity,origin,x,y,name,relevance,(int)d);
         }
     }
     return used;
@@ -93,8 +103,30 @@ static int town(const char *query, cz_map_point_t origin, cz_map_place_t *out)
     int used = 0;
     for (unsigned i = 0; i < CZ_ARRAY_SIZE(places); ++i)
         if (matches(places[i].name,places[i].tags,query))
-            used = insert(out,used,RESULTS,origin,places[i].x,places[i].y,places[i].name,0);
+            used = insert(out,used,RESULTS,origin,places[i].x,places[i].y,places[i].name,0,-1);
     return used;
+}
+
+/* The view is paused in this dialog. Reuse distances until the user closes it. */
+static float *nearby(const u8 *data, size_t size, cz_map_point_t origin, int backend)
+{
+    if (size<132 || size>MAX_BYTES || (size-4)%128 || memcmp(data,"POI1",4)) return NULL;
+    unsigned count=(size-4)/128;
+    float *d=cz_malloc(3*count*sizeof(float));
+    if (!d) return NULL;
+    float *xy=d+count;
+    for (unsigned i=0; i<count; ++i) {
+        const u8 *p=data+4+128*i;
+        xy[2*i]=(i16)(p[0]|p[1]<<8)-origin.east;
+        xy[2*i+1]=(i16)(p[2]|p[3]<<8)-origin.north;
+    }
+    if (backend==MAP_QPU) {
+        if (cz_map_qpu_distance(xy,count,d)) {
+            cz_free(d);
+            return NULL;
+        }
+    } else cz_map_neon_distance(xy,count,d);
+    return d;
 }
 
 bool cz_map_choose(cz_map_point_t origin, cz_map_point_t *selected, int backend)
@@ -111,6 +143,7 @@ bool cz_map_choose(cz_map_point_t origin, cz_map_point_t *selected, int backend)
         }
     }
     bool ok = false;
+    float *distance2=NULL;
     char query[96] = "";
     cz_map_search_t search = {0};
     bool ready = data && backend != MAP_LITERAL && cz_map_search_open(&search,(u8 *)data,size,cz_map_sapporo());
@@ -132,7 +165,14 @@ bool cz_map_choose(cz_map_point_t origin, cz_map_point_t *selected, int backend)
             }
             scores = search.scores;
         }
-        int n = data ? cz_map_rank((u8 *)data,size,query,origin,scores,hits,RESULTS)
+        if (!query[0] && data && backend!=MAP_LITERAL && !distance2) {
+            distance2=nearby((const u8 *)data,size,origin,backend);
+            if (!distance2 && backend==MAP_QPU) {
+                cz_ui_message("Nearby","QPU unavailable. Use V for NEON.");
+                break;
+            }
+        }
+        int n = data ? cz_map_rank_distances((u8 *)data,size,query,origin,scores,distance2,hits,RESULTS)
                      : town(query,origin,hits);
         if (n <= 0) {
             cz_ui_message("Places",n ? "Invalid places.bin" : "No matching places");
@@ -153,6 +193,7 @@ bool cz_map_choose(cz_map_point_t origin, cz_map_point_t *selected, int backend)
             break;
         }
     }
+    if (distance2) cz_free(distance2);
     cz_map_search_close(&search);
     if (data) cz_free(data);
     return ok;

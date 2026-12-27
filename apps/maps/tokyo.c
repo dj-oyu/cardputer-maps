@@ -5,13 +5,10 @@
 #include "regions.h"
 #include "routing.h"
 #include <cz/vfs.h>
+#include <string.h>
 #include <cz/ui.h>
-#include <cz/board.h>
-#include <cz/gl.h>
-
-/* The same module also builds against older TinyGL headers. */
-extern void glVertex2f(float, float) __attribute__((weak));
-extern void glColor3ub(u8, u8, u8) __attribute__((weak));
+#include "buildings.h"
+#include "project.h"
 #include <cz/mem.h>
 #include <cz/gfx.h>
 #include <cz/kernel.h>
@@ -19,11 +16,54 @@ extern void glColor3ub(u8, u8, u8) __attribute__((weak));
 typedef struct { u8 *data; size_t size; } layer_t;
 static layer_t streets, skyline, graph;
 static bool tiled;
-static cz_gl_ctx_t *overlay;
-static unsigned faces;
-static bool drawing_gl, failed_gl, used_gl;
+static int projection;
 
-bool cz_map_has_gl(void) { return used_gl; }
+bool cz_map_accelerated(void) { return projection!=PROJ_CPU; }
+
+const char *cz_map_projection(bool cycle)
+{
+    static const char *const names[]={"CPU","NEON","QPU"};
+    if (cycle) projection=(projection+1)%3;
+    return names[projection];
+}
+static bool drawing_v3d, failed_v3d, used_v3d;
+static bool gpu_roads;
+typedef struct { cz_map_pixel_t a,b; int width; bool major; } road_t;
+static road_t roads[256];
+static unsigned queued;
+
+bool cz_map_gpu_roads(void) { return gpu_roads; }
+
+void cz_map_toggle_roads(void)
+{
+    gpu_roads=!gpu_roads && buildings_begin();
+    cz_ui_toast(gpu_roads ? "Roads: V3D" : "Roads: CPU",1000);
+}
+
+static void cpu_road(road_t s)
+{
+    cz_gfx_line_w(s.a.x,s.a.y,s.b.x,s.b.y,s.width,s.major ? CZ_RGB(255,192,89) : CZ_WHITE);
+}
+
+/* Keep private segments across tile I/O. Only fill the driver's shared
+ * vertices immediately before submitting them. */
+static void drain_roads(void)
+{
+    if (!queued) return;
+    bool ok=buildings_begin();
+    for (unsigned i=0; ok && i<queued; ++i) {
+        road_t s=roads[i];
+        ok=road_quad(s.a,s.b,s.width,s.major);
+    }
+    if (!ok || !buildings_flush()) {
+        gpu_roads=false;
+        for (unsigned i=0; i<queued; ++i) cpu_road(roads[i]);
+        cz_ui_toast("Roads reverted to CPU",1500);
+    }
+    queued=0;
+}
+
+bool cz_map_has_v3d(void) { return used_v3d; }
 
 bool cz_map_has_tiles(void) { return tiled; }
 bool cz_map_has_graph(void) { return graph.data != NULL; }
@@ -60,9 +100,11 @@ bool cz_map_open_city(void)
 
 void cz_map_close_city(void)
 {
-    cz_gl_destroy(overlay);
-    overlay = NULL;
-    drawing_gl = failed_gl = used_gl = false;
+    projection=PROJ_CPU;
+    gpu_roads=false;
+    queued=0;
+    buildings_close();
+    drawing_v3d = failed_v3d = used_v3d = false;
     cz_map_tiles_close();
     tiled = false;
     cz_map_graph(NULL,0);
@@ -74,43 +116,17 @@ void cz_map_close_city(void)
     cz_map_default();
 }
 
-/* Draw a single opaque layer into a keyed surface. Use a batch size
- * independent of the street data and check that every quad was accepted. */
 static void flush_faces(void)
 {
-    if (!faces) return;
-    glEnd();
-    int triangles = cz_gl_end_frame(overlay,NULL);
-    if (triangles == (int)faces*2)
-        cz_gfx_blit_key(0,34,320,106,cz_gl_output(overlay),CZ_BLACK);
-    else
-        failed_gl = true;
-    faces = 0;
+    if (!failed_v3d && !buildings_flush()) failed_v3d = true;
 }
 
 static void face(const cz_map_pixel_t *p, u8 r, u8 g, u8 b, int alpha)
 {
-    if (!drawing_gl) {
+    if (!drawing_v3d)
         cz_map_fill(p,4,CZ_RGB(r,g,b),alpha);
-        return;
-    }
-    if (failed_gl) return;
-    if (!faces) {
-        cz_gl_begin_frame(overlay);
-        glMatrixMode(GL_PROJECTION);
-        glLoadIdentity();
-        glOrtho(0,320,140,34,-1,1);
-        glMatrixMode(GL_MODELVIEW);
-        glLoadIdentity();
-        glDisable(GL_DEPTH_TEST);
-        glDisable(GL_CULL_FACE);
-        glClearColor(0,0,0,1);
-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        glBegin(GL_QUADS);
-    }
-    glColor3ub(r,g,b);
-    for (int i=0; i<4; ++i) glVertex2f((float)p[i].x,(float)p[i].y);
-    if (++faces == 128) flush_faces();
+    else if (!failed_v3d && !buildings_quad(p,r,g,b))
+        failed_v3d = true;
 }
 
 static void tower(const cz_map_pixel_t *p, int h)
@@ -127,7 +143,7 @@ static void tower(const cz_map_pixel_t *p, int h)
         else face(side,109,145,165,255);
     }
     face(roof,187,220,235,154);
-    if (drawing_gl) return;
+    if (drawing_v3d) return;
     for (int i = 0; i < 4; ++i) {
         int j = (i+1)%4;
         cz_gfx_line(roof[i].x,roof[i].y,roof[j].x,roof[j].y,CZ_RGB(85,133,162));
@@ -138,10 +154,11 @@ static void tower(const cz_map_pixel_t *p, int h)
 static u8 labels[8][12];
 static bool label_pass;
 
-static void visit(const u8 *d)
+static void draw_record(const u8 *d, const cz_map_pixel_t *p)
 {
     int mpp = cz_map_view.mpp;
     int kind = d[0], n = d[2];
+    if (kind!=5 && kind!=6) drain_roads();
     if (kind == 8 && !label_pass) {
         if (d[1] && d[1] < CZ_ARRAY_SIZE(labels))
             for (int k = 0; k < 12; ++k) labels[d[1]][k] = d[k];
@@ -149,12 +166,9 @@ static void visit(const u8 *d)
     }
     static const cz_color_t colors[] = {0, CZ_RGB(167,211,157), CZ_RGB(116,193,228),
         CZ_RGB(211,207,197), CZ_RGB(149,141,142), CZ_WHITE, CZ_RGB(255,192,89)};
-    cz_map_pixel_t p[128];
 
     int l = 4096, r = -4096, t = 4096, b = -4096;
     for (int i = 0; i < n; ++i) {
-        const u8 *q = d+4+4*i;
-        p[i] = cz_map_pixel((i16)(q[0] | (q[1]<<8)), (i16)(q[2] | (q[3]<<8)));
         int x = p[i].x, y = p[i].y;
         l = CZ_MIN(l,x);
         r = CZ_MAX(r,x);
@@ -181,28 +195,101 @@ static void visit(const u8 *d)
         } else if (kind <= 3) cz_map_fill(p,n,colors[kind],255);
         else if (kind <= 6) {
             int w = kind == 4 ? 1 : 1 + (kind == 5 ? 5 : 10)/mpp;
-            for (int i = 1; i < n; ++i)
-                cz_gfx_line_w(p[i-1].x,p[i-1].y,p[i].x,p[i].y,w,colors[kind]);
+            for (int i=1; i<n; ++i) {
+                if (kind==4) {
+                    cz_gfx_line_w(p[i-1].x,p[i-1].y,p[i].x,p[i].y,w,colors[kind]);
+                    continue;
+                }
+                road_t segment={p[i-1],p[i],w,kind==6};
+                if (queued==CZ_ARRAY_SIZE(roads)) drain_roads();
+                if (gpu_roads) roads[queued++]=segment;
+                else cpu_road(segment);
+            }
         }
+    }
+}
+
+/* Tile callback data may live in an evicted page or a stack scratch buffer.
+ * Copy records before returning and preserve their original painter order. */
+static struct {
+    u8 records[6*PROJ_POINTS]; /* >=2 points per 4-byte record header */
+    float xy[2*PROJ_POINTS];
+    cz_map_pixel_t pixels[PROJ_POINTS];
+    u8 codes[PROJ_POINTS];
+    unsigned count, bytes;
+    int roof;
+} batch;
+
+static void scalar_record(const u8 *d)
+{
+    cz_map_pixel_t p[128];
+    for (unsigned i=0; i<d[2]; ++i) {
+        const u8 *q=d+4+4*i;
+        p[i]=cz_map_pixel((i16)(q[0]|q[1]<<8),(i16)(q[2]|q[3]<<8));
+    }
+    draw_record(d,p);
+}
+
+static void drain(void)
+{
+    if (!batch.count) return;
+    if (drawing_v3d) flush_faces();
+    if (!project_points(batch.xy,batch.count,projection,batch.pixels,batch.codes,batch.roof)) {
+        projection=PROJ_CPU;
+        cz_ui_toast("Projection unavailable: CPU",1500);
+    }
+    unsigned first=0;
+    for (unsigned offset=0; offset<batch.bytes;) {
+        const u8 *d=batch.records+offset;
+        if (projection==PROJ_CPU) scalar_record(d);
+        else if (map_visible(batch.codes+first,d[2])) draw_record(d,batch.pixels+first);
+        first+=d[2];
+        offset+=4+4*d[2];
+    }
+    batch.count=batch.bytes=batch.roof=0;
+    if (drawing_v3d) flush_faces();
+}
+
+static void visit(const u8 *d)
+{
+    unsigned n=d[2];
+    if (batch.count+n>PROJ_POINTS || (d[0]>=7 && d[0]!=10)) drain();
+    if (projection==PROJ_CPU || d[0]==8) {
+        scalar_record(d);
+        return;
+    }
+    if (d[0]==7) return;
+    if (d[0]==10) batch.roof=CZ_MAX(batch.roof,1+d[1]/(2*cz_map_view.mpp));
+    memcpy(batch.records+batch.bytes,d,4+4*n);
+    batch.bytes+=4+4*n;
+    for (unsigned i=0; i<n; ++i) {
+        const u8 *q=d+4+4*i;
+        batch.xy[2*batch.count]=(i16)(q[0]|q[1]<<8)-cz_map_view.center.east;
+        batch.xy[2*batch.count+1]=(i16)(q[2]|q[3]<<8)-cz_map_view.center.north;
+        ++batch.count;
     }
 }
 
 static void render(layer_t layer)
 {
-    int records = 0;
-    for (size_t offset = 0; offset < layer.size;) {
-        const u8 *d = layer.data+offset;
+    int records=0;
+    for (size_t offset=0; offset<layer.size;) {
+        const u8 *d=layer.data+offset;
         visit(d);
-        offset += 4+d[2]*4;
-        if (++records % 128 == 0) {
-            if (drawing_gl) flush_faces();
+        offset+=4+d[2]*4;
+        if (++records%128==0) {
+            if (drawing_v3d) flush_faces();
             cz_yield();
         }
     }
+    drain();
+    drain_roads();
 }
 
 static void clear_map(void)
 {
+    queued=0;
+    batch.count=batch.bytes=batch.roof=0;
     cz_gfx_fill_rect(0,34,320,106,CZ_RGB(240,236,224));
     for (unsigned i = 0; i < CZ_ARRAY_SIZE(labels); ++i) labels[i][0] = 0;
 }
@@ -214,7 +301,7 @@ void cz_map_remote_city(u8 *data, size_t size)
     render((layer_t){data,size});
 }
 
-void cz_map_city(bool buildings)
+void cz_map_city(bool buildings, bool cpu_only)
 {
     clear_map();
     label_pass = false;
@@ -233,23 +320,21 @@ void cz_map_city(bool buildings)
         }
     }
     if (!tiled) render(streets);
-    used_gl = false;
+    else drain();
+    drain_roads();
+    used_v3d = false;
     if (buildings) {
-        if (!failed_gl && !overlay && cz_platform()==CZ_PLATFORM_HW && glVertex2f && glColor3ub) {
-            overlay = cz_gl_create(320,106);
-            if (!overlay) failed_gl = true;
-        }
-        drawing_gl = overlay && !failed_gl;
+        drawing_v3d = !cpu_only && !failed_v3d && buildings_begin();
         render(skyline);
-        if (drawing_gl) {
+        if (drawing_v3d) {
             flush_faces();
-            drawing_gl = false;
-            if (failed_gl) {
+            drawing_v3d = false;
+            if (failed_v3d) {
                 /* Discard the whole partial overlay before replaying on CPU. */
-                cz_map_city(buildings);
+                cz_map_city(buildings,true);
                 return;
             }
-            used_gl = true;
+            used_v3d = true;
         }
     }
     label_pass = true;

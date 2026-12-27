@@ -3,6 +3,7 @@ import argparse
 import hashlib
 from osm import convert as streets
 from places import convert as pois
+from routing import convert as pedestrian_graph
 from vectors import convert as vectors
 from pathlib import Path
 import struct
@@ -104,6 +105,7 @@ def prepare_city(offline):
         raise ValueError("Sapporo geometry changed, review and update pin")
     if hashlib.sha256(places).hexdigest() != "31303c3f4237853a4b6bb5af483734d5a0f6fde9b7e83d721d60d0c37670a750":
         raise ValueError("Sapporo places changed, review and update pin")
+    (CACHE/"graph.bin").write_bytes(pedestrian_graph(source, sapporo=True))
     (CACHE/"sapporo.bin").write_bytes(data)
     (CACHE/"places.bin").write_bytes(places)
     (CACHE/"vectors.bin").write_bytes(vectors(places))

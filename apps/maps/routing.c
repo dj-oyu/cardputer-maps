@@ -46,6 +46,18 @@ bool cz_map_graph(const u8 *data, size_t size)
     return true;
 }
 
+int cz_map_preview(const u8 *data, size_t size, cz_map_point_t from, cz_map_point_t to,
+                   cz_map_point_t *path, int cap, int *metres)
+{
+    const u8 *saved_v = vertices, *saved_a = arcs;
+    unsigned saved_n = count;
+    int n = cz_map_graph(data,size) ? cz_map_path(from,to,path,cap,metres) : -CZ_EINVAL;
+    vertices = saved_v;
+    arcs = saved_a;
+    count = saved_n;
+    return n;
+}
+
 static int nearest(cz_map_point_t p)
 {
     if (p.east < -700 || p.east > 700 || p.north < -530 || p.north > 530)

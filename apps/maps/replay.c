@@ -2,6 +2,7 @@
 #include "atlas.h"
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 enum { METRES_PER_DEGREE = 111320 };
 
@@ -29,8 +30,56 @@ static double leg_length(double dx, double dy)
     return sqrt(dx * dx + dy * dy);
 }
 
+static cz_map_point_t trip[512];
+static unsigned trip_count, trip_seconds;
+static unsigned at[512];
+
+void cz_map_trip_clear(void) { trip_count=0; }
+bool cz_map_trip_active(void) { return trip_count!=0; }
+
+bool cz_map_trip(const cz_map_point_t *path, int count, unsigned limit)
+{
+    if (!cz_map_tokyo() || !path || count<2 || count>(int)CZ_ARRAY_SIZE(trip)) return false;
+    unsigned duration=0;
+    for (int i=0; i<count; ++i) {
+        if (path[i].east < -700 || path[i].east > 700 ||
+            path[i].north < -530 || path[i].north > 530) return false;
+        if (i) duration+=leg_seconds(leg_length(path[i].east-path[i-1].east,
+                                                path[i].north-path[i-1].north));
+    }
+    if (!duration || duration>=limit) return false;
+    memcpy(trip,path,count*sizeof(*trip));
+    trip_count=count;
+    trip_seconds=duration;
+    at[0]=0;
+    for (int i=1; i<count; ++i)
+        at[i]=at[i-1]+leg_seconds(leg_length(trip[i].east-trip[i-1].east,
+                                              trip[i].north-trip[i-1].north));
+    return true;
+}
+
+int cz_map_remaining(unsigned second, cz_map_point_t fix, cz_map_point_t *path,
+                     unsigned cap, int *metres)
+{
+    if (!trip_count || !path || !metres || cap<trip_count) return 0;
+    unsigned i=1, n=1;
+    while (i<trip_count && at[i]<=second) ++i;
+    path[0]=fix;
+    double total=0;
+    for (; i<trip_count; ++i) {
+        double d=leg_length(trip[i].east-path[n-1].east,trip[i].north-path[n-1].north);
+        if (d>0) {
+            total+=d;
+            path[n++]=trip[i];
+        }
+    }
+    *metres=(int)round(total);
+    return (int)n;
+}
+
 unsigned cz_map_duration(void)
 {
+    if (trip_count) return trip_seconds;
     unsigned duration = 0;
     for (unsigned i = 1; i < cz_map_route_count; i++) {
         cz_map_point_t a = cz_map_route[i - 1], b = cz_map_route[i];
@@ -64,11 +113,13 @@ static unsigned coordinate(double degrees)
 int cz_map_replay(unsigned second, char *out, size_t cap)
 {
     if (!out || !cz_map_route_count) return -CZ_EINVAL;
-    cz_map_point_t end = cz_map_route[cz_map_route_count - 1];
+    const cz_map_point_t *route=trip_count ? trip : cz_map_route;
+    unsigned count=trip_count ? trip_count : cz_map_route_count;
+    cz_map_point_t end = route[count - 1];
     double east = end.east, north = end.north;
     unsigned elapsed = 0, knots100 = 0, course = 0;
-    for (unsigned i = 1; i < cz_map_route_count; i++) {
-        cz_map_point_t a = cz_map_route[i - 1], b = cz_map_route[i];
+    for (unsigned i = 1; i < count; i++) {
+        cz_map_point_t a = route[i - 1], b = route[i];
         double dx = b.east - a.east, dy = b.north - a.north;
         double distance = leg_length(dx, dy);
         unsigned seconds = leg_seconds(distance);

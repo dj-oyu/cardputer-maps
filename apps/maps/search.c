@@ -38,14 +38,17 @@ int cz_map_score(cz_map_search_t *s, int backend, u64 *launch)
 }
 
 static int measure(cz_tty_t *tty, cz_map_search_t *s, int backend,
-                   const float *reference, unsigned repeats)
+                   const float *reference, unsigned repeats, unsigned limit)
 {
     const char *name = backend == MAP_QPU ? "QPU" : "NEON";
     u64 times[5];
+    unsigned peak=0;
     for (unsigned i = 0; i < repeats; ++i) {
         if (cz_shell_interrupted(tty)) return -CZ_ECANCELED;
         u64 launch, start = cz_time_us();
-        int rc = cz_map_score(s,backend,&launch);
+        int rc = backend==MAP_QPU ?
+            cz_map_qpu_workers(s->index.rows,s->index.count,s->query,s->scores,&launch,limit,&peak) :
+            cz_map_score(s,backend,&launch);
         u64 elapsed = cz_time_us()-start;
         if (rc) {
             cz_tty_printf(tty,"mapvec %s unavailable or failed rc=%d\n",name,rc);
@@ -70,6 +73,7 @@ static int measure(cz_tty_t *tty, cz_map_search_t *s, int backend,
         times[at] = elapsed;
         cz_yield();
     }
+    if (backend==MAP_QPU) cz_tty_printf(tty,"mapvec QPU worker_limit=%u peak_workers=%u\n",limit,peak);
     if (repeats > 1)
         cz_tty_printf(tty,"mapvec %s median_us=%lu\n",name,times[repeats/2]);
     return 0;
@@ -86,8 +90,9 @@ static int run(cz_tty_t *tty, const u8 *places, size_t size, cz_map_search_t *s,
         float *ref = cz_malloc(s->index.count*sizeof(float));
         if (!ref) return -CZ_ENOMEM;
         cz_map_scalar(s->index.rows,s->index.count,s->query,ref);
-        int rc = measure(tty,s,backend,ref,bench ? 5 : 1);
-        if (!rc && bench) rc = measure(tty,s,MAP_QPU,ref,5);
+        int rc = measure(tty,s,backend,ref,bench ? 5 : 1,8);
+        for (unsigned limit=1; !rc && bench && limit<=8; limit*=2)
+            rc = measure(tty,s,MAP_QPU,ref,5,limit);
         cz_free(ref);
         if (rc) return rc;
     } else if (bench) {

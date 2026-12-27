@@ -15,7 +15,9 @@ Use M to choose a map, J for Japan, K for Kanto or B for Hokkaido. In an
 overview press S to inspect Sapporo Station. Press S there again to search
 near the cursor. I/O change scale and the arrows pan. Enter returns to
 the simulated fix. Esc restores the local view. Tokyo remains the receiver
-origin even while browsing Hokkaido. No remote fix or route is fabricated.
+origin even while browsing Hokkaido. The A marker is a planning origin, independent of GNSS. Move the cursor
+and press A to change it. Search or use W for the destination. D fits
+the path and L shows bends. Use V to choose a search backend in either city.
 
 ## Draft layout
 
@@ -28,6 +30,7 @@ view and GNSS session intact. One regional file is loaded at a time.
 | jp/japan.bin | National overview |
 | jp/kanto.bin, jp/hokkaido.bin, jp/tohoku.bin, jp/chubu.bin, jp/kansai.bin, jp/chugoku.bin, jp/shikoku.bin, jp/kyushu.bin | Regional overviews, including Okinawa in the last pack |
 | jp/sapporo.bin | OSM streets near Sapporo Station |
+| jp/graph.bin | Sapporo pedestrian network for route previews |
 | jp/places.bin, jp/vectors.bin | Sapporo POI1 and VEC1 files |
 | Top-level files | Tokyo detail, trip, graph, POIs and optional PLATEAU |
 

@@ -5,6 +5,9 @@
 #include "tokyo.h"
 #include "view.h"
 #include "routing.h"
+#include "steps.h"
+#include "saved.h"
+#include "replay.h"
 #include "places.h"
 #include "regions.h"
 
@@ -17,11 +20,11 @@
 #define BODY (&cz_font_8x16)
 
 static cz_map_nav_t nav;
-static bool buildings, available;
+static bool buildings, available, cpu_only;
 
 static bool heading, routing;
 static int course, path_count, distance_m;
-static cz_map_point_t path[512];
+static cz_map_point_t path[512], trip_target;
 
 static int px(cz_map_point_t p) { return cz_map_pixel(p.east,p.north).x; }
 static int py(cz_map_point_t p) { return cz_map_pixel(p.east,p.north).y; }
@@ -30,6 +33,10 @@ static void route_to_pin(void)
 {
     path_count = 0;
     if (!routing || !nav.pinned) return;
+    if (cz_map_trip_active() && nav.pin.east==trip_target.east && nav.pin.north==trip_target.north) {
+        path_count=cz_map_remaining(nav.second,nav.position,path,CZ_ARRAY_SIZE(path),&distance_m);
+        return;
+    }
     path_count = cz_map_path(nav.position,nav.pin,path,CZ_ARRAY_SIZE(path),&distance_m);
 }
 
@@ -69,7 +76,7 @@ static void overview(void)
 static void step(unsigned seconds)
 {
     cz_map_advance(&nav,seconds);
-    if (cz_map_live(&nav)) route_to_pin();
+    if (!nav.muted && cz_map_live(&nav)) route_to_pin();
 }
 
 static void segment(cz_map_point_t a, cz_map_point_t b, int width, cz_color_t color)
@@ -84,9 +91,9 @@ static void draw_map(void)
     cz_gfx_set_clip(&area);
     if (cz_map_live(&nav) && nav.gnss.speed_dkph) course = nav.gnss.course_deg;
     cz_map_camera(nav.center,nav.mpp,heading ? course : 0);
-    if (cz_map_tokyo()) cz_map_city(buildings);
+    if (cz_map_tokyo()) cz_map_city(buildings,cpu_only);
     else cz_map_basemap();
-    if (!routing)
+    if (!routing && !cz_map_trip_active())
         for (int w = 5; w >= 3; w -= 2)
             for (unsigned i = 1; i < cz_map_route_count; ++i)
                 segment(cz_map_route[i-1], cz_map_route[i], w, w == 5 ? CZ_WHITE : BLUE);
@@ -148,8 +155,10 @@ static void draw(unsigned rate, bool paused)
     cz_gfx_fill_rect(0,CZ_UI_APP_Y,320,34-CZ_UI_APP_Y,INK);
     cz_gfx_round_rect(5,15,32,16,4,MINT,true);
     cz_gfx_text(11,15,"SIM",BODY,INK,MINT);
-    cz_gfx_text(44,15,cz_map_tokyo() ? (buildings ? (cz_map_has_gl() ? "Tokyo / GL" : "Tokyo / 3D") : "Tokyo Sta") : "Port Azure",BODY,CZ_WHITE,INK);
-    if (cz_map_has_tiles()) cz_gfx_text(120,19,"TILE",SMALL,MINT,INK);
+    cz_gfx_text(44,15,cz_map_tokyo() ? (buildings ? (cz_map_has_v3d() ? "Tokyo V3D" : "Tokyo CPU") : "Tokyo Sta") : "Port Azure",BODY,CZ_WHITE,INK);
+    if (buildings || cz_map_accelerated()) cz_gfx_text(120,19,cz_map_projection(false),SMALL,MINT,INK);
+    else if (cz_map_has_tiles()) cz_gfx_text(120,19,"TILE",SMALL,MINT,INK);
+    if (cz_map_gpu_roads()) cz_gfx_text(184,19,"V",&cz_font_5x7,MINT,INK);
     if (heading) cz_gfx_text(151,19,"H-UP",SMALL,CZ_ORANGE,INK);
     if (live && !nav.muted)
         snprintf(buf,sizeof buf,"%u SAT   %d km/h",nav.gnss.sats,(nav.gnss.speed_dkph+5)/10);
@@ -172,7 +181,22 @@ static void draw(unsigned rate, bool paused)
         snprintf(buf,sizeof buf,"E%d N%d",nav.position.east,nav.position.north);
     }
     cz_gfx_text_right(314,142,buf,BODY,live ? MINT : CZ_ORANGE,INK);
-    cz_gfx_text(6,159,"M Maps  S Search  W Pin  D Route  I/O Zoom  H Help",SMALL,CZ_WHITE,INK);
+    if (routing && path_count>0 && live && !nav.muted) {
+        static const char *const cues[]={"Start","Left","Right","Back","End"};
+        cz_map_step_t next[3];
+        cz_map_steps(path,path_count,next,3);
+        int gap=(int)round(hypot(nav.position.east-path[0].east,nav.position.north-path[0].north));
+        if (gap>5) snprintf(buf,sizeof buf,"Start gap %d m",gap);
+        else if (path_count==1) snprintf(buf,sizeof buf,"End gap %d m",
+                (int)round(hypot(nav.pin.east-path[0].east,nav.pin.north-path[0].north)));
+        else snprintf(buf,sizeof buf,"%s in %d m",cues[next[1].action],next[1].metres);
+        cz_gfx_text(6,159,buf,SMALL,MINT,INK);
+        cz_gfx_text_right(314,159,"P Sim  L Steps  Y Saved  W Clear",SMALL,CZ_WHITE,INK);
+        return;
+    }
+    cz_gfx_text(6,159,routing && nav.pinned ? "L Steps  D Direct  W Clear  Enter Follow  H Help" :
+                cz_map_tokyo() ? "M Maps  S Find  Y Saved  W Pin  D Walk  H Help" :
+                "M Maps  S Search  W Pin  I/O Zoom  H Help",SMALL,CZ_WHITE,INK);
 }
 
 static void help(void)
@@ -181,7 +205,7 @@ static void help(void)
         "Arrows  Pan           Enter  Follow",
         "S Find  V Search mode W      Pin / clear",
         "D       Walk / direct U      Heading up",
-        "I/O     Zoom          3      3D boxes",
+        "I/O Zoom   3 Boxes   4 Roads   Q Math",
         "Space   Play/pause    N      Step 1 sec",
         "T       Speed         R      Restart",
         "G       Toggle GNSS   M      Regions",
@@ -190,14 +214,14 @@ static void help(void)
     cz_gfx_text(10,15,cz_map_tokyo() ? "TOKYO   /   SIMULATED GNSS" : "PORT AZURE   /   SIMULATED GNSS",BODY,MINT,INK);
     for (unsigned i = 0; i < CZ_ARRAY_SIZE(rows); ++i)
         cz_gfx_text(10,34+16*i,rows[i],BODY,CZ_WHITE,INK);
-    cz_gfx_text(10,151,cz_map_has_graph() ? "Esc Back   Purple = walking path" : "Esc Back   Walk needs Tokyo graph",BODY,MINT,INK);
+    cz_gfx_text(10,151,cz_map_has_graph() ? "Esc Back   P Sim   L Steps   Y Saved" : "Esc Back   Walk needs Tokyo graph",BODY,MINT,INK);
 }
 
 static void maps_main(void *arg)
 {
     (void)arg;
     available = cz_map_open_city();
-    buildings = heading = routing = false;
+    cpu_only = buildings = heading = routing = false;
     course = path_count = 0;
     cz_map_reset(&nav);
     bool paused = false, guide = false;
@@ -225,7 +249,7 @@ static void maps_main(void *arg)
             continue;
         }
         if (key == CZ_KEY_M || key == CZ_KEY_J || key == CZ_KEY_K || key == CZ_KEY_B ||
-            (cz_map_region_active() && key != CZ_KEY_SPACE && key != CZ_KEY_T && key != CZ_KEY_N)) {
+            (cz_map_region_active() && key != CZ_KEY_SPACE && key != CZ_KEY_V && key != CZ_KEY_T && key != CZ_KEY_N)) {
             cz_ui_set_tick(0);
             timer = 0;
             cz_map_region_key(key,backend);
@@ -242,6 +266,20 @@ static void maps_main(void *arg)
             if (choice >= 0) backend = choice;
             break;
         }
+        case CZ_KEY_Y: {
+            if (!cz_map_tokyo()) {
+                cz_ui_toast("Saved places need a city map",1500);
+                break;
+            }
+            cz_ui_set_tick(0);
+            timer = 0;
+            cz_map_point_t pin;
+            if (cz_map_saved(false,nav.pinned,nav.pinned ? nav.pin : nav.center,&pin)) {
+                destination(pin);
+                overview();
+            }
+            break;
+        }
         case CZ_KEY_S: {
             cz_map_point_t pin;
             cz_ui_set_tick(0);
@@ -252,6 +290,28 @@ static void maps_main(void *arg)
             }
             break;
         }
+        case CZ_KEY_P:
+            if (!routing || !nav.pinned || path_count<2 || !cz_map_live(&nav) || nav.muted)
+                cz_ui_toast("Choose a walk with a live fix",1600);
+            else if (!cz_map_trip(path,path_count,CZ_ARRAY_SIZE(nav.trail)))
+                cz_ui_toast("Walk too long or too short",1600);
+            else {
+                trip_target=nav.pin;
+                cz_map_reset(&nav);
+                nav.mpp=2;
+                destination(trip_target);
+                paused=false;
+            }
+            break;
+        case CZ_KEY_L:
+            cz_ui_set_tick(0);
+            timer = 0;
+            if (cz_map_inspect(path,routing && nav.pinned ? path_count : 0,distance_m,
+                               nav.position,nav.pin,&nav.center)) {
+                nav.follow = false;
+                nav.mpp = 1;
+            }
+            break;
         case CZ_KEY_U: heading = !heading; break;
         case CZ_KEY_D:
             if (!cz_map_has_graph()) cz_ui_toast("Tokyo graph required",1500);
@@ -261,9 +321,25 @@ static void maps_main(void *arg)
                 route_to_pin();
             }
             break;
-        case CZ_KEY_3: if (available) buildings = !buildings; break;
+        case CZ_KEY_4:
+            if (cz_map_tokyo()) cz_map_toggle_roads();
+            break;
+        case CZ_KEY_Q:
+            if (cz_map_tokyo()) cz_map_projection(true);
+            else cz_ui_toast("Install a city map first",1500);
+            break;
+        case CZ_KEY_3:
+            if (available) {
+                cpu_only = buildings && cz_map_has_v3d();
+                buildings = !buildings || cpu_only;
+            }
+            break;
         case CZ_KEY_H: guide = true; break;
-        case CZ_KEY_R: cz_map_reset(&nav); routing = paused = false; break;
+        case CZ_KEY_R:
+            cz_map_trip_clear();
+            cz_map_reset(&nav);
+            routing = paused = false;
+            break;
         case CZ_KEY_N: paused = true; step(1); break;
         case CZ_KEY_T: rate = rate == 1 ? 8 : rate == 8 ? 32 : 1; break;
         case CZ_KEY_SPACE: paused = !paused; break;
@@ -287,7 +363,8 @@ static void maps_main(void *arg)
         }
     }
     cz_ui_set_tick(0);
-    cz_map_region_close();
+    cz_map_trip_clear();
+    cz_map_region_reset();
     cz_map_close_city();
 }
 

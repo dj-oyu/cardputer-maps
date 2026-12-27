@@ -1,9 +1,18 @@
 #include "routing.h"
+#include "steps.h"
 #include <assert.h>
 #include <stdio.h>
 
 void test_routing(void)
 {
+    cz_map_step_t steps[6];
+    cz_map_point_t bends[]={{0,0},{0,12},{0,12},{13,12},{13,24},{13,0}};
+    assert(cz_map_steps(bends,6,steps,6)==5);
+    assert(steps[1].action==MAP_RIGHT && steps[1].metres==12);
+    assert(steps[2].action==MAP_LEFT && steps[2].metres==25);
+    assert(steps[3].action==MAP_BACK && steps[4].metres==61);
+    assert(cz_map_steps(bends,1,steps,2)==2 && steps[1].action==MAP_END);
+    assert(cz_map_steps(bends,0,steps,6)==0);
     /* A 30 m direct link loses to two 10 m links, exercising decrease-key. */
     u8 g[] = {
         'W','R','K','1', 3,0, 6,0,
@@ -19,6 +28,9 @@ void test_routing(void)
     assert(cz_map_graph(g,sizeof g));
     assert(cz_map_path(a,b,p,3,&m) == 3 && m == 20);
     assert(p[0].east == 0 && p[1].east == 10 && p[2].east == 20);
+    assert(cz_map_preview(g,sizeof g,b,a,p,3,&m) == 3 && p[0].east == 20);
+    assert(cz_map_preview(g,sizeof g-1,b,a,p,3,&m) == -CZ_EINVAL);
+    assert(cz_map_path(a,b,p,3,&m) == 3 && m == 20);
     assert(cz_map_path(b,a,p,2,&m) == -CZ_ENOSPC);
     assert(cz_map_path(a,a,p,1,&m) == 1 && !m);
     assert(cz_map_path(far,a,p,3,&m) == -CZ_ENOENT);

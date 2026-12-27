@@ -1,4 +1,5 @@
 #include "nav.h"
+#include "replay.h"
 #include <assert.h>
 #include <stdio.h>
 
@@ -49,6 +50,25 @@ int main(int argc, char **argv)
     assert(n.gnss.lat_e7 == 356812000 && n.gnss.lon_e7 == 1397640000);
     cz_map_advance(&n,n.end);
     assert(n.position.east == 30 && n.position.north == 15);
+    cz_map_point_t trip[]={{10,10},{10,25},{25,25}};
+    assert(!cz_map_trip(trip,3,20));
+    assert(cz_map_trip(trip,3,CZ_ARRAY_SIZE(n.trail)));
+    trip[1].north=0;
+    cz_map_reset(&n);
+    assert(n.end==20 && n.position.east==10);
+    cz_map_advance(&n,10);
+    assert(n.position.east==10 && n.position.north==25);
+    cz_map_point_t remaining[3];
+    int metres;
+    cz_map_advance(&n,6);
+    assert(cz_map_remaining(n.second,n.position,remaining,3,&metres)==2);
+    assert(metres==6 && remaining[0].east==19 && remaining[1].east==25);
+    cz_map_advance(&n,4);
+    assert(cz_map_remaining(n.second,n.position,remaining,3,&metres)==1 && !metres);
+    assert(n.position.east==25 && n.position.north==25);
+    cz_map_trip_clear();
+    cz_map_reset(&n);
+    assert(n.position.east==0 && !cz_map_trip_active());
     cz_map_default();
     if (argc >= 2) {
         static u8 bytes[192*1024];

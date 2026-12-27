@@ -5,7 +5,7 @@ The XML and generated graph are local OpenStreetMap data. Keep both under ignore
 `build/` and follow the [Maps data instructions](maps.md) for attribution and transfer.
 
 The builder retains the largest connected component of surface footways, pedestrian
-streets, paths and steps inside the Tokyo map window. It uses shared OSM node IDs
+streets, paths and steps inside each station window. It uses shared OSM node IDs
 for intersections and excludes private, restricted, indoor and underground ways
 when tagged. This simulation does not model all access rules, opening hours,
 stairs accessibility, entrances, closures or crossing safety.
@@ -22,6 +22,16 @@ indexed binary heap. Each endpoint snaps to the nearest retained vertex within
 125 metres. Returned distance excludes the gaps to each requested endpoint.
 Distant points, unreachable destinations and undersized result buffers fail
 without returning a partial route.
+
+The Japan converter builds a separate Sapporo graph. Route preview
+temporarily borrows it, restoring the Tokyo graph on success or error.
+Only the active Tokyo route receives automatic position updates.
+
+The steps list describes bends of at least 45 degrees, comparing points
+roughly four metres either side, with at least six metres between cues.
+Distances to bends follow the path geometry. The estimated duration uses
+80 m/min and excludes both endpoint gaps. A bend need not be a junction.
+This is a map preview, with no verification of access or crossing safety.
 
 The Maps host suite covers a weighted detour, endpoint snapping, disconnection,
 short buffers, graph reset and malformed records. The optional local graph

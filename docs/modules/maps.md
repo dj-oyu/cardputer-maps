@@ -1,12 +1,29 @@
 # Maps
 
 Launch with `app maps`. See [controls](../USAGE.md#maps). The receiver is always
-simulated. The CPU draws the base map. On hardware the PLATEAU layer tries TinyGL
-with orthographic quads, byte colours and a black transparency key. This
+simulated. The CPU draws the base map. On hardware Maps submits PLATEAU faces directly to V3D.
+Each quad becomes two screen-space triangles in the shared NV vertex buffer.
+Batches flush before yielding or running out of space. A 320x106 RGB565
+surface uses black as a transparency key. The V3D
 path uses opaque roofs and painter order. CPU mode uses translucent roofs
 and outlines. Submission failure redraws the whole layer on the CPU.
 The hardware path still needs visual and timing checks. There is no UART, radio, internet access or
 real location logging in the app.
+
+## Planning a walk
+
+Use S to find a place, L to inspect [path bends](maps-routing.md) and P
+to simulate that path in Tokyo. Sapporo has a separate local walk planner
+with a movable start. It leaves the Tokyo receiver and destination intact.
+
+## Saved places
+
+Y reads up to 24 named coordinates per city from `/sd/maps/tokyo.fav`
+or `/sd/maps/sapporo.fav`. A file starts with TYO1 or SAP1 and holds
+36-byte records (little-endian i16 east and north, 32-byte NUL-terminated
+name). The app validates the file before editing, writes a sibling temporary
+file and renames it. Only explicit saves and removals write to the card.
+Keep these private files separate from generated map packs.
 
 ## Regional preview
 
@@ -86,7 +103,8 @@ Course up holds the last moving course while stopped or stale. Pan uses
 the inverse rotation. The initial place overview fits the destination and
 walk when possible within the four available scales. Routes are recomputed
 at each playback update with a fresh fix. These routes are experimental.
-The simulated walk does not reroute to a selected destination.
+Press P to replace the simulated trip with a selected walk. Q selects the
+[city geometry backend](maps-qpu.md) separately from the renderer.
 
 ## Vector search and benchmark
 
@@ -116,7 +134,7 @@ mapvec bench snack
 ```
 
 The benchmark loads both files once, constructs one query and computes a
-scalar reference. It runs five NEON scans then five QPU scans. Each scan
+scalar reference. It runs five NEON scans and five QPU scans at each worker limit (1, 2, 4 and 8). Each scan
 must agree with every scalar score to within 0.0001 absolute error.
 `score_us` includes backend setup and all scoring work, including QPU
 packing, launch, DMA, copies and yields. `launch_us` is the subset spent
@@ -124,6 +142,20 @@ in firmware dispatch. Compare the `median_us` values for complete scans.
 `load_us`, `query_us` and the final five-result `rank_us` are separate.
 If a chip or firmware feature is unavailable, the command stops and
 reports the failure. Never compare device timings with QEMU I/O times.
+
+## Geometry benchmark
+
+Run `mapgeom tokyo`, `mapgeom sapporo` or `mapgeom plateau` on a matching
+card. The command reads tokyo.bin, jp/sapporo.bin or plateau.bin. It uses
+up to 2,048 vertices from road records or building footprints. It checks
+NEON then QPU worker limits 1, 2, 4, 8 and 12, five times each. The same
+rotated camera is used throughout. Each pass checks both components against
+a double-precision reference and verifies every clipping bit. The median
+includes preparation, transfers and output validation by the backend.
+Loading, reference comparisons, drawing and display transfers are excluded.
+The peak worker count is the largest submitted group, not a measurement of
+physical occupancy. A smaller reservation may reduce several limits to the
+same effective count. QEMU runs the NEON check and reports QPU unavailable.
 
 ## Verification
 
@@ -136,6 +168,7 @@ CZ_MAPS_TEST_IMAGE=build/maps/local.img python3 tests/integration/run_all.py \
 ```
 
 The local image test is opt-in. It exercises rotation, the overlay,
-place selection and route toggling. The ordinary UI test uses synthetic data for signal loss,
+place selection, saved places and route simulation. Set CZ_MAPS_JAPAN=1
+with a freshly prepared Japan image to include Sapporo route planning. The ordinary UI test uses synthetic data for signal loss,
 recovery, zoom, pan and pin placement. Hardware, GNSS input and GPU timings
 remain untested.

@@ -5,12 +5,14 @@ on the PC and transfer the resulting file to `/sd/maps/places.bin`.
 Keep the source and index local. The index contains data from
 [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
 
-`cz_map_choose(origin, &point)` returns true when the user chooses a place.
+`cz_map_choose(origin, &point, backend)` returns true when the user chooses a place.
 Enter a name, a category such as **cafe** or **shop**, or several terms.
 Matching ignores ASCII case. All space-separated terms must appear in the
 display name or keywords. An empty search lists nearby places. In text mode the nearest
 32 results are sorted by straight-line distance from the supplied origin.
-Select with arrows and Enter. Esc returns to the query. Esc again cancels.
+For an empty query in a city, NEON and QPU compute squared distances
+in batches. The dialog caches them until it closes. Text mode computes
+the same distances on the CPU. Select with arrows and Enter. Esc returns to the query. Esc again cancels.
 
 [Vector mode](maps.md#vector-search-and-benchmark) adds semantic results.
 The PC prioritizes category and available OSM hiragana readings in keywords.

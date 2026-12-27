@@ -139,6 +139,23 @@ void cz_map_scalar(const float *rows, unsigned count, const float *query, float 
     }
 }
 
+void cz_map_neon_distance(const float *xy, unsigned count, float *distance2)
+{
+    unsigned i=0;
+#if defined(__aarch64__) && defined(__ARM_NEON)
+    typedef float f4 __attribute__((vector_size(16)));
+    for (; i+1<count; i+=2) {
+        f4 pair;
+        __builtin_memcpy(&pair,xy+2*i,sizeof pair);
+        f4 squares=pair*pair;
+        distance2[i]=squares[0]+squares[1];
+        distance2[i+1]=squares[2]+squares[3];
+    }
+#endif
+    for (; i<count; ++i)
+        distance2[i]=xy[2*i]*xy[2*i]+xy[2*i+1]*xy[2*i+1];
+}
+
 void cz_map_neon(const float *rows, unsigned count, const float *query, float *scores)
 {
 #if defined(__aarch64__) && defined(__ARM_NEON)
