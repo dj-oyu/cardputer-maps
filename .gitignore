@@ -1,0 +1,10 @@
+/build/
+__pycache__/
+*.pyc
+*.bin
+*.osm
+*.pbf
+*.img
+*.zip
+*.o
+*.elf
