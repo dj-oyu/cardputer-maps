@@ -237,3 +237,71 @@ per async run across passes. Reducing this repeated work is a next candidate.
 Highest detail failed at frame 60 (72 pages vs 8 with LOD). On the 2 m/px leg
 reusing the 1 m/px data was faster than switching levels. Treat this comparison
 as exploratory because cache history differs and the forced run was partial.
+
+### SD, drawing and panel pipeline
+
+The interactive trial requests asynchronous reads and uses the ordinary
+cz_gfx_present path. The ST7789 driver snapshots dirty bands before returning,
+alternating staging buffers on contention. Keep drawing into the existing
+framebuffer while the previous snapshot transfers. Do not allocate another
+full-frame surface or bypass the UI compositor. toktrace uses the same panel
+driver with a private surface and explicit barriers for control measurements.
+
+The cache prefers a natural slot for a cold contiguous read if that costs
+neither an eviction nor a split. Non-contiguous chunks can share the existing
+32 KiB scratch area using 32 span descriptors. The file is immutable for the
+open session. Check all required cache slots before borrowing a span; invalidate
+overlapping spans before reusing space. At 2 m/px, when normal pages are missing
+but the entire 1 m/px view is resident, use that finer view. Decide separately
+for the predicted viewport. Other zoom levels keep their original geometry.
+
+Use the same trial flags as above, including CZ_MAP_DMA_PROBE in drivers/soc/spi.c.
+With Maps closed and the panel awake, run each command through czterm at the same
+clock. All modes below enable asynchronous SD prefetch.
+
+|toktrace mode|span reuse and placement|overlap LCD|LOD|
+|---|---|---|---|
+|2|off|off|fixed by scale|
+|4|on|off|fixed by scale|
+|5|on|on|fixed by scale|
+|6|on|on|adaptive|
+|7|on|off|adaptive|
+|8|on|off|force finer at 2 m/px for validation|
+
+Warm up once. Save output of e.g. `toktrace 2` as 2v.txt for every listed mode,
+then `toktrace 2 fast` as 2a.txt etc. for five rounds a to e, rotating
+24567 left one position per round. Restore dynamic clocks. Run
+`python tools/maps/trial/pipeline.py RESULT_DIRECTORY`. The verifier matches
+each adaptive map hash and building triangle count against mode 8 for selected
+frames and mode 2 otherwise. Timing runs skip hashes. Compare wall time per
+frame including final LCD and SD drains. The p95 issue metric covers drawing
+plus the flush call and any backpressure, excluding final drain. It cannot
+measure latency to photons. DMA counters sample activity during map rendering
+and do not measure overlap duration.
+
+Hardware build 0115d8579f2caa8a, 250 MHz V3D setting and 62.5 MHz panel.
+96 views per round. One control pass with 98 panel flushes was repeated.
+All accepted runs have 96 flushes, no transfer skips and no reported errors.
+
+|mode|wall ms/frame|draw ms|ready ms|issue p95 ms|scatter bytes/run|SD KiB/run|
+|---|---:|---:|---:|---:|---:|---:|
+|2|15.078|5.820|0.466|17.842|4876028|864|
+|4|15.084|5.826|0.502|17.865|587692|916|
+|5|8.828|5.866|0.536|9.478|587692|916|
+|6|8.808|5.767|0.411|9.197|304508|700|
+|7|15.006|5.748|0.399|17.167|304508|700|
+
+The largest gain is from removing the per-frame LCD barrier in the benchmark.
+The prior interactive path already used asynchronous presentation; these
+numbers describe saturated throughput, not a measured change in input latency.
+Placement plus scratch reuse alone cut copies but increased reads and did not
+speed up the run. Mode 6 used cached finer geometry on frames 20–33. During
+the 2 m/px leg mean preparation fell from 498 to 128 us vs mode 5. Of 480
+mode 6 frames, 475 began drawing with SPI TX DMA active, and 80 sampled both
+SD and SPI TX channels active within the draw loop.
+
+Cap LoRa-1262 uses ATGM336H-6N with AT6668 per
+[M5Stack](https://docs.m5stack.com/ja/cap/Cap_LoRa-1262).
+Module manual sections 1.2 and 2.6 specify 115200 8N1, NMEA 0183 4.1 and
+1 Hz default. The receiver stays at its defaults. The part suffix and actual
+satellite visibility were not established by the RMC/GGA counters.

@@ -12,10 +12,18 @@ typedef struct {
     unsigned count;
 } plan_t;
 typedef struct {
-    u32 page;
     u64 stamp;
+    u32 page;
     bool pinned, speculative;
 } slot_t;
+
+/* Reordering slot_t frees 8 bytes/slot on AArch64. Spend part of that
+ * padding on a directory for the existing 32 KiB scatter buffer. */
+typedef struct {
+    u32 offset;
+    u16 length, start;
+} span_t;
+static bool optimize = true;
 
 static struct {
     cz_file_t *file;
@@ -24,6 +32,8 @@ static struct {
     void *storage;
     u8 *data, *scratch;
     slot_t slot[SLOTS];
+    span_t spans[32];
+    unsigned cursor, next;
     u64 tick;
     plan_t demand, hints, pending;
     sd_stream_stats_t stats;
@@ -31,6 +41,11 @@ static struct {
     cz_waitq_t wake, done;
     bool busy, cancel, stop, ready, failed;
 } s;
+
+void sd_stream_optimize(bool enabled)
+{
+    if (!s.file) optimize = enabled;
+}
 
 /* Insert in file order and coalesce duplicate requests before I/O. */
 static bool insert(plan_t *p, u32 page)
@@ -54,7 +69,7 @@ static int find_page(u32 page)
 
 /* Choose a consecutive destination to read directly into the cache. Use
  * empty slots first and otherwise minimize the age of the newest victim. */
-static unsigned destination(unsigned *n)
+static unsigned destination(u32 first, unsigned *n)
 {
     unsigned best = SLOTS, longest = 0;
     u64 oldest = ~(u64)0;
@@ -71,6 +86,16 @@ static unsigned destination(unsigned *n)
             oldest = newest;
             if (j == *n && !newest) break;
         }
+    }
+    /* When a cold run fits in its natural position, leave both neighbours
+     * available for adjoining pages on future frames. Never evict a page
+     * just for locality, nor split an otherwise contiguous read. */
+    unsigned natural = first % SLOTS;
+    if (optimize && longest && !oldest && natural + longest <= SLOTS) {
+        unsigned j = 0;
+        while (j < longest && !s.slot[natural+j].stamp && !s.slot[natural+j].pinned)
+            ++j;
+        if (j == longest) best = natural;
     }
     *n = longest;
     return best;
@@ -100,7 +125,7 @@ static bool fill(const plan_t *p, bool hint)
         unsigned n = 1;
         u32 first = misses.page[i];
         while (n < RUN && i+n < misses.count && misses.page[i+n] == first+n) ++n;
-        unsigned start = destination(&n);
+        unsigned start = destination(first, &n);
         if (!n) return hint;
         for (unsigned j = start; j < start+n; ++j) {
             slot_t *slot = &s.slot[j];
@@ -128,7 +153,7 @@ static bool fill(const plan_t *p, bool hint)
             return false;
         }
         for (unsigned j = 0; j < n; ++j)
-            s.slot[start+j] = (slot_t){first+j, ++s.tick, true, hint};
+            s.slot[start+j] = (slot_t){++s.tick, first+j, true, hint};
         i += n;
         if (i < misses.count) cz_yield();
     }
@@ -204,6 +229,16 @@ static bool valid(u32 offset, u32 length)
     return s.file && length && offset < s.size && length <= s.size-offset;
 }
 
+bool sd_stream_cached(u32 offset, u32 length)
+{
+    if (!valid(offset, length)) return false;
+    u32 end = (offset + length - 1)/PAGE;
+    if (end - offset/PAGE >= SLOTS) return false;
+    for (u32 i = offset/PAGE; i <= end; ++i)
+        if (find_page(i) < 0) return false;
+    return true;
+}
+
 bool sd_stream_need(u32 offset, u32 length, bool speculative)
 {
     if (!valid(offset, length) || s.ready) return false;
@@ -255,14 +290,36 @@ const u8 *sd_stream_data(u32 offset, u32 length)
         if (j != slots[0] + (int)(i-first)) contiguous = false;
     }
     if (contiguous) return s.data + slots[0]*PAGE + offset%PAGE;
+    /* Validation and multiple style passes often revisit the same chunk.
+     * The immutable file guarantees identical bytes until close. Still
+     * require current demand pins above, even on a scratch hit. */
+    u8 *dst = s.scratch;
+    if (optimize) {
+        for (unsigned i = 0; i < CZ_ARRAY_SIZE(s.spans); ++i) {
+            span_t *span = &s.spans[i];
+            if (span->offset == offset && span->length == length)
+                return s.scratch + span->start;
+        }
+        if (s.cursor + length > RUN*PAGE) s.cursor = 0;
+        unsigned start = s.cursor;
+        for (unsigned i = 0; i < CZ_ARRAY_SIZE(s.spans); ++i) {
+            span_t *span = &s.spans[i];
+            if (span->start < start+length && span->start+span->length > start)
+                span->length = 0;
+        }
+        s.spans[s.next] = (span_t){offset, (u16)length, (u16)start};
+        s.next = (s.next+1) % CZ_ARRAY_SIZE(s.spans);
+        s.cursor = (start+length+3u) & ~3u;
+        dst += start;
+    }
     s.stats.scatter_bytes += length;
     for (unsigned i = first, done = 0; i <= end; ++i) {
         unsigned skip = i == first ? offset%PAGE : 0;
         unsigned n = CZ_MIN(PAGE-skip, length-done);
-        memcpy(s.scratch+done, s.data + slots[i-first]*PAGE + skip, n);
+        memcpy(dst+done, s.data + slots[i-first]*PAGE + skip, n);
         done += n;
     }
-    return s.scratch;
+    return dst;
 }
 
 void sd_stream_stats(sd_stream_stats_t *out)

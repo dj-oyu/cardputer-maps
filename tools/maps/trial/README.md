@@ -70,3 +70,42 @@ audit.py verifies CRC, directory order, lengths, record bounds, vertex
 references and presence of all LODs before trial use. This is a PC data
 check, not a replacement for defensive parsing on the device.
 
+## Dense station trial
+
+The initial north-up 2 m/px SIM map covers 640 by 212 m at E163 N48.
+Pack every PLATEAU LOD1 model whose ENU bounding box intersects E[-260,550],
+N[-270,235] metres around the station origin. This adds a margin for the
+oblique projection. The 2025 leaf tiles are Chiyoda data10 and data11
+(see ../plateau.py for the base URL) and Chuo
+[data25](https://assets.cms.plateau.reearth.io/assets/cf/ccca91-acfc-4e01-b114-a56f63c2cd6b/13102_chuo-ku_pref_2025_citygml_1_op_bldg_3dtiles_13102_chuo-ku_lod1/data/data25.b3dm).
+Do not count parent proxies twice. The full-coverage claim is limited to
+the initial viewport and the published models. Wide views and pans can
+extend outside the packed window.
+
+STATION holds data{10,11,25}.b3dm and their predecoded .b3dm.json files.
+Use a trusted local Draco decoder separately for each tile's single glTF
+primitive. JSON fields are center (CESIUM_RTC.center), xyz (flat POSITION),
+id (flat _BATCHID) and faces (triplets of indices). Keep all data local.
+The converter verifies b3dm digests, batch coverage and override identities.
+
+```sh
+STATION="$LAB/full/src"
+DEST="$LAB/full/sd"
+python3 -B tools/maps/trial/pack_tokyo.py --base "$ROOT/maps" --seed "$LAB/testsd/sd" --station "$STATION" --out "$DEST"
+python3 -B tools/maps/trial/audit.py "$DEST"
+python3 -B tools/maps/trial/check_view.py "$DEST"
+python3 -B tools/maps/trial/manifest.py "$DEST" --station > "$LAB/full/tokyo_manifest.h"
+```
+
+Use /sd/tokfull/ for this manifest. Keep the original /sd/toklod/ intact.
+The four LOD2 overrides replace corresponding GML IDs; the other 176 models
+use ground-relative LOD1 triangles at near scales and footprint proxies at
+far scales. Depth ordering uses building centres, so intersecting structures
+can still occlude incorrectly. tokkey s reports selected buildings and
+those with at least one submitted triangle before rasterization/occlusion.
+
+Hardware 4026b8b2900141bd: 105 candidates, 83 intersecting, 83 submitted,
+1,988 triangles at startup. The 96-view mode 6 fast trial averaged 9.786 ms
+per view over three passes with no transfer errors. The previous 4-model pack
+took 8.808 ms. The final 16 station zoom/rotation views averaged 6.148 ms
+of preparation vs 0.997 ms previously. The page cache is still 256 KiB.

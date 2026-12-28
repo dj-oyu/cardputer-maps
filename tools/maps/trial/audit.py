@@ -55,6 +55,7 @@ def audit(path):
     check(len(bounds)==len(entries) and len(entries)>0, "directory length")
     check(len(data)>256*1024 and not len(data)%4096, "payload size")
     stats = Counter()
+    buildings = [set() for _ in range(4)]
     end, previous = 0, ()
     for e, b in zip(entries,bounds):
         block_e,block_n,layer,lod,leaf,r,ordinal,reserved,part,total,start,size,digest = e
@@ -67,8 +68,12 @@ def audit(path):
         payload = data[start:end]
         check(end<=len(data) and zlib.crc32(payload)==digest, "CRC32")
         count = records(payload,layer,b[2])
+        if layer == 7:
+            uid, = struct.unpack_from("<Q",payload,8)
+            check(uid not in buildings[lod], "duplicate building")
+            buildings[lod].add(uid)
         stats[layer,lod] += count
-    check(all(stats[7,lod]==4 and stats[1,lod]>0 for lod in range(4)), "lod coverage")
+    check(all(len(buildings[0]) in (4,180) and buildings[lod]==buildings[0] and stats[1,lod]>0 for lod in range(4)), "lod coverage")
     print("entries",len(entries),"max bytes",max(e[-2] for e in entries))
     print("records by layer and LOD",dict(sorted(stats.items())))
 

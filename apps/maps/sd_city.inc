@@ -3,11 +3,17 @@
 #include "tokyo_manifest.h"
 #include "sd_stream.h"
 #include <stdlib.h>
+#ifndef MT
 #define MT "/sd/toklod/"
+#endif
 static cz_file_t *city_file;
 static unsigned stream_mode = 2, prepare_us, visible_chunks, building_triangles, stream_failures,
                 dma_seen;
 static bool force_detail, have_previous;
+static bool adaptive_lod = true;
+static bool reference_lod;
+static unsigned lod_reused;
+static unsigned triple_seen;
 static cz_map_view_t previous_view;
 static u8 *idx, *chunk_bounds;
 static bool selected[ENTRY_COUNT];
@@ -78,6 +84,49 @@ static int chunk_origin(u8 *q, int a) {
     return (int)r32(q + a * 4) * 32768 + v * 2048 - (a ? SDY : SDX);
 }
 
+static bool in_view(unsigned i, bool city, cz_map_point_t c, cz_map_point_t d) {
+    u8 *q = idx + 32 * i;
+    int x = chunk_origin(q, 0) / 8, y = chunk_origin(q, 1) / 8, z = 256;
+    int pad = q[8] == 2 ? 64 * cz_map_view.mpp : 2;
+    if (q[8] == 7) {
+        if (!city)
+            return false;
+        x = (i16)r16(chunk_bounds + 6 * i);
+        y = (i16)r16(chunk_bounds + 6 * i + 2);
+        z = 0;
+        pad = r16(chunk_bounds + 6 * i + 4);
+    }
+    if (x > c.east + d.east + pad || x + z < c.east - d.east - pad ||
+        y > c.north + d.north + pad || y + z < c.north - d.north - pad)
+        return false;
+    return true;
+}
+
+/* At 2 m/px the extra geometry is cheap enough to avoid a cold LOD switch.
+ * Require the whole finer view, including labels, to fit without any reads.
+ * Never splice different levels across tile boundaries. Prefer the normal
+ * level when both are warm. Repeat this decision for the predicted viewport
+ * so crossing the edge of the cached area prefetches the usual level. */
+static bool reuse_detail(bool city, cz_map_point_t c, cz_map_point_t d) {
+    bool have_detail = false, normal_miss = false;
+    for (unsigned i = 0; i < ENTRY_COUNT; ++i) {
+        const u8 *q = idx + 32 * i;
+        unsigned level = q[9];
+        if (level != 0 && level != 255 && (level != 1 || normal_miss))
+            continue;
+        if (!in_view(i, city, c, d))
+            continue;
+        bool cached = sd_stream_cached(r32(q + 20), r32(q + 24));
+        if (level == 1)
+            normal_miss = !cached;
+        else if (!cached)
+            return false;
+        else if (level == 0)
+            have_detail = true;
+    }
+    return have_detail && normal_miss;
+}
+
 static bool select_tiles(bool city, cz_map_point_t c, bool speculative) {
     cz_map_point_t d = cz_map_extent(168, 61);
     int lod = force_detail           ? 0
@@ -85,24 +134,20 @@ static bool select_tiles(bool city, cz_map_point_t c, bool speculative) {
               : cz_map_view.mpp == 2 ? 1
               : cz_map_view.mpp == 4 ? 2
                                      : 3;
+    if (lod == 1 && reference_lod)
+        lod = 0;
+    else if (lod == 1 && adaptive_lod && reuse_detail(city, c, d)) {
+        lod = 0;
+        if (!speculative)
+            lod_reused = 1;
+    }
     for (unsigned i = 0; i < ENTRY_COUNT; i++) {
         u8 *q = idx + 32 * i;
         if (!speculative)
             selected[i] = false;
         if (q[9] != 255 && q[9] != lod)
             continue;
-        int x = chunk_origin(q, 0) / 8, y = chunk_origin(q, 1) / 8, z = 256;
-        int pad = q[8] == 2 ? 64 * cz_map_view.mpp : 2;
-        if (q[8] == 7) {
-            if (!city)
-                continue;
-            x = (i16)r16(chunk_bounds + 6 * i);
-            y = (i16)r16(chunk_bounds + 6 * i + 2);
-            z = 0;
-            pad = r16(chunk_bounds + 6 * i + 4);
-        }
-        if (x > c.east + d.east + pad || x + z < c.east - d.east - pad ||
-            y > c.north + d.north + pad || y + z < c.north - d.north - pad)
+        if (!in_view(i, city, c, d))
             continue;
         if (speculative && selected[i])
             continue;
@@ -167,10 +212,11 @@ static bool validate_chunk(unsigned i, const u8 *a, u32 len) {
 }
 #ifdef CZ_MAP_DMA_PROBE
 extern bool map_sd_dma_active(void);
+extern bool map_spi_dma_active(void);
 #endif
 static bool prepare_view(bool city) {
     u64 t = cz_time_us();
-    visible_chunks = building_triangles = dma_seen = 0;
+    visible_chunks = building_triangles = dma_seen = triple_seen = lod_reused = 0;
     sd_stream_begin();
     cz_map_point_t c = cz_map_view.center;
     if (!select_tiles(city, c, false))
@@ -204,6 +250,26 @@ static cz_map_pixel_t project_point(int x, int y, int h) {
     return (cz_map_pixel_t){160 + ((x * v->cosine - y * v->sine) / 16384 + h / 6) / (8 * v->mpp),
                             87 - ((x * v->sine + y * v->cosine) / 16384 + h / 2) / (8 * v->mpp)};
 }
+/* Render far buildings first for the oblique projection, independently
+ * of their SD block and current compass bearing. */
+static unsigned building_order[ENTRY_COUNT], building_count, drawn_count;
+static int view_depth(unsigned i) {
+    int x = (i16)r16(chunk_bounds+6*i), y = (i16)r16(chunk_bounds+6*i+2);
+    return x*cz_map_view.sine + y*cz_map_view.cosine;
+}
+static void order_buildings(void) {
+    building_count = drawn_count = 0;
+    for (unsigned i=0; i<ENTRY_COUNT; ++i) {
+        if (!selected[i] || idx[32*i+8]!=7) continue;
+        unsigned j=building_count++;
+        int depth=view_depth(i);
+        while (j && view_depth(building_order[j-1]) < depth) {
+            building_order[j]=building_order[j-1];
+            --j;
+        }
+        building_order[j]=i;
+    }
+}
 static cz_map_pixel_t projected_vertices[2048];
 extern bool map_triangle(const cz_map_pixel_t *p, u8 r, u8 g, u8 b);
 static bool draw_stream(bool city) {
@@ -211,6 +277,7 @@ static bool draw_stream(bool city) {
     if (!prepare_view(city))
         return false;
     cz_map_pixel_t *p = projected_vertices;
+    order_buildings();
     int m = cz_map_view.mpp;
     used_v3d = false;
     pipeline = true;
@@ -225,7 +292,9 @@ static bool draw_stream(bool city) {
                 return false;
             used_v3d = city;
         }
-        for (unsigned i = 0; i < ENTRY_COUNT; i++) {
+        unsigned limit = pass == 7 ? building_count : ENTRY_COUNT;
+        for (unsigned slot = 0; slot < limit; slot++) {
+            unsigned i = pass == 7 ? building_order[slot] : slot;
             if (!selected[i] || !(draw_passes[i] & (1u << (pass - 1))))
                 continue;
             u8 *q = idx + 32 * i;
@@ -236,8 +305,11 @@ static bool draw_stream(bool city) {
             if (!a)
                 return false;
 #ifdef CZ_MAP_DMA_PROBE
-            if (!dma_seen && map_sd_dma_active())
+            if (!triple_seen && map_sd_dma_active()) {
                 dma_seen = 1;
+                if (map_spi_dma_active())
+                    triple_seen = 1;
+            }
 #endif
             unsigned count = r16(a + 4);
             a += 8;
@@ -255,6 +327,7 @@ static bool draw_stream(bool city) {
                     continue;
                 }
                 if (pass == 7) {
+                    unsigned before = building_triangles;
                     int vx = (int)r32(a + 8) - SDX, vy = (int)r32(a + 12) - SDY;
                     unsigned nv = r16(a + 16), nt = r16(a + 18);
                     if (nv > 2048)
@@ -277,6 +350,7 @@ static bool draw_stream(bool city) {
                             return false;
                         building_triangles++;
                     }
+                    drawn_count += building_triangles != before;
                     a += 2 * (nv & 1);
                     continue;
                 }

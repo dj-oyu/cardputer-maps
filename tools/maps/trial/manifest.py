@@ -20,3 +20,6 @@ print(f"#define SDY ({OY})")
 for name, value in dict(ENTRY_COUNT=count, IDXCRC=crc32(idx), BNDCRC=crc32(bounds),
                         SDLEN=len(data)).items():
     print(f"#define {name} {value}u")
+
+if len(sys.argv)>2 and sys.argv[2]=='--station':
+    print('#define MT "/sd/tokfull/"')

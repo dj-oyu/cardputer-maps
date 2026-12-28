@@ -291,6 +291,28 @@ def overlays(seed,chunks,bounds):
         chunks[key(x//N,y//N,2,255)].append(pad(rec,4))
 
 
+def dense_station(source, chunks, bounds):
+    from station import models, encode, OVERRIDES
+    sources = list(models(source))
+    if len(sources) != 180 or not set(OVERRIDES) <= {u for u,_,_ in sources}:
+        raise ValueError("station coverage changed")
+    for uid, _, tris in sources:
+        if uid in OVERRIDES:
+            continue
+        original = encode(uid, tris, proj)
+        for lod in range(4):
+            rec = original if lod < 2 else simplify_building(original, lod)
+            _, x, y, nv, nt = struct.unpack_from("<QiiHH", rec)
+            if not nt or nv < 3:
+                raise ValueError(uid)
+            vs = struct.iter_unpack("<hhh", rec[20:20+nv*6])
+            radius = math.ceil(max(math.hypot(a,b)+.54*abs(c) for a,b,c in vs)/8)+2
+            k = key(x//N, y//N, 7, lod)
+            bounds[k+(len(chunks[k]),)] = BOUNDS.pack((x-OX)//8,(y-OY)//8,radius)
+            chunks[k].append(rec)
+    print("station source buildings",len(sources),"including detailed overrides",len(OVERRIDES))
+
+
 def emit(out,chunks,bounds,trip):
     data,idx,side = bytearray(),bytearray(),bytearray()
     stats = collections.Counter()
@@ -326,12 +348,15 @@ def main():
     p.add_argument('--base',type=Path,default=Path('build/maps'))
     p.add_argument('--seed',type=Path,required=True)
     p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--station',type=Path,help="directory of verified station leaves and decoded meshes")
     p.add_argument('--fetch',action='store_true')
     args = p.parse_args()
     if args.seed.resolve() == args.out.resolve():
         p.error("Use a separate destination, not the seed directory")
     chunks,bounds = collections.defaultdict(list),{}
     overlays(args.seed,chunks,bounds)
+    if args.station:
+        dense_station(args.station, chunks, bounds)
     geometry(load_sources(args.base,args.fetch),chunks)
     trip = verified((args.base/'trip.bin').read_bytes(),
                     "f0f2fc56d045a0f652d398b9df8c7dbe68be169da97e2863240c6ffbc25ff63f")

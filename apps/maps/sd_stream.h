@@ -13,6 +13,10 @@ typedef struct {
     u32 wait_us, errors, scatter_bytes; /* waiting for outstanding I/O, failed reads, span copies */
 } sd_stream_stats_t;
 
+/* Configure before opening. Persists across close, defaults to enabled. */
+void sd_stream_optimize(bool enabled);
+/* Snapshot only. A pending read is not resident. Does not pin or refresh LRU. */
+bool sd_stream_cached(u32 offset, u32 length);
 bool sd_stream_open(cz_file_t *file, u32 bytes, int mode);
 void sd_stream_close(void);
 void sd_stream_begin(void);
