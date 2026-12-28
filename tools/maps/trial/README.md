@@ -165,3 +165,5 @@ flat. Validate mode 6 hashes and triangle counts against toktrace 5 for
 ordinary frames and toktrace 8 for frames with a reuse row. Those two
 reference traces render the same route with the level fixed independently
 of cache state. Mode 9 matched across all four conditions.
+
+See [type-aware simplification and five-site measurements](LANDMARKS.md) for the optional --typed-lod experiment.

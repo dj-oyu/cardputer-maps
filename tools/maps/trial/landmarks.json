@@ -1,0 +1,67 @@
+{
+  "station": {
+    "title": "Tokyo Station Marunouchi",
+    "reference_lon_lat": [
+      139.764,
+      35.6812
+    ],
+    "feature_id": 4,
+    "gml_id": "bldg_6af58cef-669e-4aca-bc01-355e870d1ad5",
+    "file": "station.b3dm",
+    "size": 833184,
+    "sha256": "8535d013ac1a92c6c7a7067400616f10203a1caa96edb2304a5042d798b0f682",
+    "url": "https://assets.cms.plateau.reearth.io/assets/28/07d0a1-b6be-46ef-bd87-4f0683b5ef6e/13101_chiyoda-ku_pref_2025_citygml_1_op_bldg_3dtiles_13101_chiyoda-ku_lod2/data/data446.b3dm"
+  },
+  "tower": {
+    "title": "Tokyo Tower",
+    "reference_lon_lat": [
+      139.745433,
+      35.65858
+    ],
+    "feature_id": 95,
+    "gml_id": "bldg_7aff4a51-be8b-405b-abe4-ac489697cbc8",
+    "file": "tower.b3dm",
+    "size": 2306880,
+    "sha256": "1e198d6ba3ab238eadd36a00e55600c927c40f6e7f40f3d62456ab3141bb4ff8",
+    "url": "https://assets.cms.plateau.reearth.io/assets/b5/b5f79e-0c6c-4fc7-adde-6522014243a2/13103_minato-ku_pref_2025_citygml_1_op_bldg_3dtiles_13103_minato-ku_lod2/data/data248.b3dm"
+  },
+  "skytree": {
+    "title": "Tokyo Skytree",
+    "reference_lon_lat": [
+      139.810724,
+      35.71006
+    ],
+    "feature_id": 178,
+    "gml_id": "bldg_58ab8c46-8369-49c4-86cf-6912bbc4efe1",
+    "file": "skytree.b3dm",
+    "size": 3581096,
+    "sha256": "1cb60de322218732af581b6a7498d4fae6728417f2b888bb08c7e88ac8016ecc",
+    "url": "https://assets.cms.plateau.reearth.io/assets/9d/d19b09-1e4d-4315-804b-d62c0124f1e3/13107_sumida-ku_pref_2025_citygml_1_op_bldg_3dtiles_13107_sumida-ku_lod2/data/data131.b3dm"
+  },
+  "tocho": {
+    "title": "Tokyo Metropolitan Government Main Building No. 1",
+    "reference_lon_lat": [
+      139.69172,
+      35.68952
+    ],
+    "feature_id": 6,
+    "gml_id": "bldg_94caaf2f-dec2-41a7-8b0f-06ecd0fac6c7",
+    "file": "tocho.b3dm",
+    "size": 1794004,
+    "sha256": "a07c0a708f401cfb2bbbc06dd7228f7ad67c2f18d875ea3433b492090d0ee055",
+    "url": "https://assets.cms.plateau.reearth.io/assets/bd/b65e04-6bec-44ac-9320-da09ce196d06/13104_shinjuku-ku_pref_2025_citygml_1_op_bldg_3dtiles_13104_shinjuku-ku_lod2/data/data647.b3dm"
+  },
+  "sensoji": {
+    "title": "Senso-ji Main Hall",
+    "reference_lon_lat": [
+      139.7967493,
+      35.7147229
+    ],
+    "feature_id": 26,
+    "gml_id": "bldg_89e579d5-6c3b-41ec-b0f4-8050d8f6e4ed",
+    "file": "sensoji.glb",
+    "size": 404748,
+    "sha256": "e6c34f2fac89c87deef4e8dd09497b8dde286ef2b3a4fa0859b2384de6b231f7",
+    "url": "https://assets.cms.plateau.reearth.io/assets/75/76c6bc-df54-4bf4-a869-b513526b5bd2/13106_taito-ku_city_2025_citygml_1_op_bldg_3dtiles_lod2/18/232868/39529_bldg_Building.glb"
+  }
+}

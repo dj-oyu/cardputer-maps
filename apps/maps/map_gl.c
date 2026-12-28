@@ -10,7 +10,7 @@ enum { WIDTH = 320, HEIGHT = 106, TOP = 34, LIMIT = 6 * MAP_GL_QUADS };
 typedef struct { float x, y, r, g, b; } vertex_t;
 static cz_gl_ctx_t *ctx;
 static vertex_t *mapped;
-static unsigned count, expected;
+static unsigned count;
 static cz_gl_fence_t fence;
 static bool retained;
 static float channel[256];
@@ -89,7 +89,7 @@ static bool finish(void)
     MP_START(t_wait);
     int rc = cz_gl_fence_wait(fence, -1);
     fence = 0;
-    if (rc || cz_gl_triangles_last(ctx) != expected || glGetError()) {
+    if (rc || glGetError()) {
         map_gl_close();
         return false;
     }
@@ -112,7 +112,6 @@ static bool submit(bool async)
      * painter order and need a single CPU composite at the layer boundary. */
     if (!retained) glClear(GL_COLOR_BUFFER_BIT);
     glDrawArrays(GL_TRIANGLES, 0, count);
-    expected = count / 3;
     count = 0;
     retained = true;
     if (async && (fence = cz_gl_submit(ctx))) {
@@ -121,7 +120,9 @@ static bool submit(bool async)
         return true;
     }
     int tris = cz_gl_end_frame(ctx, NULL);
-    if (tris != (int)expected || glGetError()) {
+    /* Clipping at the map boundary may split or discard input triangles.
+     * The frontend counts post-clip primitives. Check completion status. */
+    if (tris < 0 || glGetError()) {
         map_gl_close();
         return false;
     }
@@ -201,4 +202,8 @@ bool map_triangle(const cz_map_pixel_t *p, u8 r, u8 g, u8 b) {
     return true;
 }
 
+#endif
+
+#if defined(CZ_MAP_LANDMARK_BENCH) && defined(CZ_MAP_BENCH) && defined(CZ_V3D_STALL_BENCH) && defined(CZ_MAP_SD_TRIAL)
+#include "landmark_bench.inc"
 #endif

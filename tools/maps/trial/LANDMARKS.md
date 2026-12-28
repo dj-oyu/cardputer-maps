@@ -1,0 +1,96 @@
+# Type-aware PLATEAU experiment
+
+Source: Project PLATEAU, MLIT Japan, 2025 LOD2 building tiles for Chiyoda,
+Minato, Sumida, Shinjuku and Taito. See landmarks.json for the five exact
+asset URLs, GML IDs and checksums. Keep all inputs, generated geometry and
+captures local under ignored build directories. No building names or IDs
+participate in the classification.
+
+From tools/maps/trial, with a scratch directory in LAB, Python 3.10+,
+Pillow 10.1+, Node and an approved local Three.js glTF Draco decoder:
+
+```sh
+python -B fetch_landmarks.py "$LAB/src" --fetch
+node decode_landmarks.cjs "$DECODER" "$LAB/src" "$LAB/ecef"
+python -B landmark_pack.py "$LAB/ecef" "$LAB/out"
+python -B test_landmark_lod.py
+```
+
+Omit --fetch to verify an existing download. The decoder adapter only
+handles the pinned tiles. The untouched source remains in src, decoded
+triangles in ecef. Reference mN_0.bin is the same 1/8 m grid as the other
+variants. Weld coincident points, drop collapsed triangles and deduplicate
+same-winding faces on both sides. The Senso-ji hall contains two copies
+of the same 40 faces. B3D2 byte counts include the 8-byte chunk header
+and alignment, excluding the SD index, page padding and textures. These
+standalone chunks are centred at zero for measurements.
+
+Each zoom derives directly from the reference. Classify by height, upper
+width, slope fraction and elongation. Weight the quadric error by projected
+outlines, relative and absolute height, then protect sloped roofs, high-rise
+crowns, spire platforms or long walls as appropriate. The budget is soft.
+The heuristic does not guarantee manifold output or preserve texture seams.
+Run pack_tokyo.py with the extra --typed-lod flag to apply the same reducer
+to the station trial's existing seeds and LOD1 records. The four seeds are
+already simplified. Keep the ordinary trial as a baseline and regenerate
+its manifest separately. The five-site samples are independent of that pack.
+
+compare*.png and metrics.json use an approximate painter rasterizer. Evaluate
+at 15 + 45k degrees between the eight outline sampling bearings. Report both
+whole-building and 320 by 106 viewport intersection over union. Centre the
+view using the original height and XY bounds. A wide base can belong to the
+same GML object as a tower. No background, labels or textures are drawn.
+
+## Hardware
+
+Build from CardputerOS with MAPS pointing at this checkout:
+
+```sh
+python tools/mkelfapp.py -I "$MAPS/apps/maps" -o "$LAB/lmtrial.elf" "$MAPS/tools/maps/trial/landmark_elf.c"
+```
+
+Use czterm to put the ELF in /sd/apps and m{0..4}_{0,2,4}.bin in
+/sd/apps/data/lmtrial. Use a fresh test directory. Run elf scan, grant
+only GPU to lmtrial, then elf run lmtrial. On a clock-bench build set
+benchclock 250 before launch and benchclock dynamic afterwards. Wait for
+the launcher. Retrieve v3d.txt and the 20 v*.raw files to LAB/run.
+Run from tools/maps/trial:
+
+```sh
+python landmark_results.py "$LAB/run" "$LAB/run/v3d.txt" --prefix v
+```
+
+Additional trace paths pool repeated runs. One warm-up sweep per variant
+captures the first view. Six timed sweeps alternate which variant goes first.
+The median is computed over 8-view averages. Time includes projection, GL
+submission, completion and keyed blit. It excludes opening/reading the SD
+chunk, writing captures, roads, UI and LCD transfer. SD rows are single
+open/read/close samples per variant and scale, sensitive to cache state.
+This ELF uses classic GL to reach V3D. Extended GL imports switch ELF apps
+to CPU coverage on this firmware. Keep those timings separate.
+
+For a kernel build with CZ_MAP_SD_TRIAL, CZ_MAP_BENCH and CZ_V3D_STALL_BENCH,
+add CZ_MAP_LANDMARK_BENCH for lmtrace [capture] using map_gl.c. Put chunks
+in /sd/lmtrace and close Maps first. Save the serial output through end 0
+and retrieve p*.raw. Omit --prefix v in that case. Extra draw columns are
+submission time, blit time, batch count, binning and rendering microseconds.
+The ordinary firmware does not enable this optional harness.
+
+## Results on Cardputer Zero, build 4d91b26ee4f6b060
+
+Classic V3D, 250 MHz target, two launches. All 20 captured buffers matched
+between launches. Time is ms/view. IoU below is the PC full silhouette at
+2 m/px across eight bearings. Source order matches file numbers.
+
+| Site | Vertices at 2 | Bytes at 2 | IoU | Time at 2 | Time at 4 |
+|---|---:|---:|---:|---:|---:|
+| Tokyo Station | 1623 → 883 | 31800 → 15680 | 99.32% | 3.050 → 2.499 | 2.568 → 2.208 |
+| Tokyo Tower | 232 → 172 | 5100 → 3780 | 98.96% | 1.983 → 1.874 | 1.888 → 1.749 |
+| Tokyo Skytree | 1083 → 755 | 23824 → 16608 | 99.78% | 2.999 → 2.671 | 3.311 → 2.613 |
+| Tokyo Metropolitan Government | 946 → 433 | 19912 → 8628 | 99.82% | 2.793 → 2.361 | 2.412 → 2.058 |
+| Senso-ji main hall | 27 → 22 | 512 → 480 | 100% | 1.492 → 1.490 | 1.491 → 1.487 |
+
+The repacked 180-building trial grew from 1220608 to 1232896 bytes.
+At 2 m/px the predicted submission count fell from 1988 to 1751 faces.
+At 8 m/px it rose from 1389 to 2113 relative to the coarse convex hull.
+Keep the new policy opt-in while evaluating a distant-view fallback.
