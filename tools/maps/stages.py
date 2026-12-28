@@ -45,7 +45,9 @@ def write(path, rows):
 
 
 def main(root):
-    raw = [r for p in sorted(root.glob('*-*-*.txt')) for r in read(p)]
+    # Burst captures contain only six warm-up stages and an aggregate.
+    raw = [r for p in sorted(root.glob('*-*-*.txt'))
+           if not p.name.startswith(('stream-', 'serial-')) for r in read(p)]
     if not raw:
         raise ValueError('No MODE-API-RUN.txt captures found')
     write(root/'samples.csv',raw)

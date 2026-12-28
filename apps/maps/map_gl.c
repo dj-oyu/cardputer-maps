@@ -1,11 +1,11 @@
 #include "map_profile.h"
-/* OpenGL ES 2 geometry for roads and PLATEAU. Keep the native renderer's
+/* OpenGL ES 2 geometry for roads and PLATEAU. Keep
  * 12.4 coordinates until the vertex shader, including subpixel road joins. */
 #include "map_gl.h"
 #include <cz/gl.h>
 #include <cz/gfx.h>
 
-enum { WIDTH = 320, HEIGHT = 106, TOP = 34, LIMIT = 3072 };
+enum { WIDTH = 320, HEIGHT = 106, TOP = 34, LIMIT = 6 * MAP_GL_QUADS };
 typedef struct { float x, y, r, g, b; } vertex_t;
 static cz_gl_ctx_t *ctx;
 static vertex_t *mapped;
@@ -38,7 +38,7 @@ bool map_gl_open(void)
     if (ctx) return true;
     ctx = cz_gl_create(WIDTH, HEIGHT);
     if (!ctx) return false;
-    /* Preserve the same rounding as the native path's byte / 255.f. */
+    /* Preserve the same rounding as byte / 255.f. */
     for (unsigned i = 0; i < 256; ++i) channel[i] = i / 255.f;
     unsigned program = glCreateProgram();
     for (int i = 0; i < 2; ++i) {

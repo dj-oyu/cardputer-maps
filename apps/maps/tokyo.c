@@ -9,6 +9,7 @@
 #include <string.h>
 #include <cz/ui.h>
 #include "buildings.h"
+#include "map_gl.h"
 #include "project.h"
 #include <cz/mem.h>
 #include <cz/gfx.h>
@@ -30,30 +31,15 @@ const char *cz_map_projection(bool cycle)
 static bool drawing_v3d, failed_v3d, used_v3d;
 static bool gpu_roads;
 typedef struct { cz_map_pixel_t a,b; int width; bool major; } road_t;
-static road_t roads[256];
+static road_t roads[MAP_GL_QUADS];
 static unsigned queued;
 
 bool cz_map_gpu_roads(void) { return gpu_roads; }
 
-bool cz_map_gl(void) { return buildings_using_gl(); }
-
-void cz_map_toggle_backend(void)
-{
-    bool previous = cz_map_gl();
-    buildings_select_gl(!previous);
-    if (!buildings_begin()) {
-        buildings_select_gl(previous);
-        cz_ui_toast("Renderer unavailable", 1000);
-        return;
-    }
-    failed_v3d = false;
-    cz_ui_toast(cz_map_gl() ? "GPU: OpenGL" : "GPU: Direct V3D", 1000);
-}
-
 void cz_map_toggle_roads(void)
 {
     gpu_roads=!gpu_roads && buildings_begin();
-    cz_ui_toast(gpu_roads ? (cz_map_gl() ? "Roads: GL" : "Roads: V3D") : "Roads: CPU",1000);
+    cz_ui_toast(gpu_roads ? "Roads: GL" : "Roads: CPU",1000);
 }
 
 static void cpu_road(road_t s)
@@ -61,8 +47,7 @@ static void cpu_road(road_t s)
     cz_gfx_line_w(s.a.x,s.a.y,s.b.x,s.b.y,s.width,s.major ? CZ_RGB(255,192,89) : CZ_WHITE);
 }
 
-/* Keep private segments across tile I/O. Only fill the driver's shared
- * vertices immediately before submitting them. */
+/* Keep private segments across tile I/O. Map the VBO only at submission. */
 static void drain_roads(void)
 {
     if (!queued) return;
@@ -81,7 +66,7 @@ static void drain_roads(void)
     queued=0;
 }
 
-bool cz_map_has_v3d(void) { return used_v3d; }
+bool cz_map_has_gl(void) { return used_v3d; }
 
 bool cz_map_has_tiles(void) { return tiled; }
 bool cz_map_has_graph(void) { return graph.data != NULL; }
@@ -106,7 +91,6 @@ static bool load(layer_t *layer, const char *path, bool buildings)
 
 bool cz_map_open_city(void)
 {
-    buildings_select_gl(true);
     tiled = cz_map_tiles_open();
     if (tiled && !load(&streets, "/sd/maps/trip.bin", false)) {
         cz_map_tiles_close();
@@ -420,10 +404,8 @@ static int mapbench(cz_tty_t *tty,int argc,char **argv)
     bool still = lcd && !strcmp(argv[2],"still");
     if (lcd && !sample && !plain && !city && !still && !copy && strcmp(argv[2],"stages")) return 1;
     if (lcd && !cz_display_is_on()) return 1;
-    bool gl=!strcmp(argv[1],"gl");
-    if (!gl && strcmp(argv[1],"native")) return 1;
+    if (strcmp(argv[1],"gl")) return 1;
     map_profile_busy = true;
-    buildings_select_gl(gl);
     int rc=1;
     cz_v3d_stall_t *stats=cz_malloc(128*sizeof(*stats));
     u16 *pix=cz_calloc(320*170,2);
@@ -554,5 +536,5 @@ done:
     map_profile_busy = false;
     return rc;
 }
-CZ_SHELL_CMD(mapbench,"mapbench native|gl [city|stages|plain|sample|still|copy|serial|stream]",mapbench);
+CZ_SHELL_CMD(mapbench,"mapbench gl [city|stages|plain|sample|still|copy|serial|stream]",mapbench);
 #endif

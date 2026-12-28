@@ -1,5 +1,4 @@
-/* Exercise the GL renderer against the same road and building coordinates
- * as the direct V3D host test. The driver itself runs on the device. */
+/* Check the GL stream without a device. */
 #include "buildings.h"
 #include <cz/gl.h>
 #include <assert.h>
@@ -89,8 +88,7 @@ const u16 *test_gl_pixels(void) { return surface; }
 void test_gl(void)
 {
     cz_map_pixel_t a = {0,34}, b = {8,34};
-    buildings_select_gl(true);
-    assert(buildings_begin() && buildings_using_gl());
+    assert(buildings_begin());
     assert(road_quad(a,b,1,true));
     assert((int)stream[0]+2560 == -8 && (int)stream[1]+848 == 8);
     assert(stream[2] == 1 && stream[3] == 192/255.f && stream[4] == 89/255.f);
@@ -105,7 +103,18 @@ void test_gl(void)
     assert(buildings_begin() && road_quad(a,b,1,false));
     assert(!buildings_flush() && !active && !ctx);
     assert(buildings_begin() && road_quad(a,b,1,false));
-    buildings_select_gl(false);
+    buildings_close();
     assert(!active && !ctx && destroyed == 3);
+    fail_draw = false;
+    cz_map_pixel_t p[] = {{-1,32},{2,32},{2,35},{-1,35}};
+    assert(buildings_begin() && buildings_quad(p,255,127,0));
+    assert((int)stream[0]+2560 == -16 && (int)stream[1]+848 == -32);
+    assert(stream[2] == 1 && stream[3] == 127/255.f && !stream[4]);
+    assert(stream[0] == stream[15] && stream[10] == stream[20]);
+    assert(road_quad(a,a,3,true));
+    assert(stream[30] != stream[35] && stream[36] != stream[41]);
+    assert(buildings_flush() && buildings_flush());
+    p[0].x = 2048;
+    assert(!buildings_quad(p,255,127,0) && !ctx);
     puts("Maps GL batch checks passed");
 }

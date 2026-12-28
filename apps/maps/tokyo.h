@@ -10,7 +10,5 @@ bool cz_map_gpu_roads(void);
 bool cz_map_accelerated(void);
 const char *cz_map_projection(bool cycle);
 bool cz_map_has_tiles(void);
-bool cz_map_has_v3d(void);
+bool cz_map_has_gl(void);
 bool cz_map_has_graph(void);
-void cz_map_toggle_backend(void);
-bool cz_map_gl(void);

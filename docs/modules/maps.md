@@ -1,15 +1,15 @@
 # Maps
 
 Launch with `app maps`. See [controls](../USAGE.md#maps). The receiver is always
-simulated. The CPU draws the base map. On hardware, the road and PLATEAU GPU layers default to OpenGL.
+simulated. The CPU draws the base map. On hardware, the road and PLATEAU GPU layers use OpenGL.
 A mapped stream VBO holds up to 3,072 vertices with interleaved XY and RGB.
 A linked GLSL vertex shader transforms screen coordinates and the fragment
 shader writes the interpolated colour. Positions are centred and biased
 outwards by a quarter of one 12.4 unit so truncation in the VC4 viewport
-conversion preserves the intended subpixel coordinate. Key 5 selects the
-direct V3D reference, which packs each quad into six NV vertices.
+conversion preserves the intended subpixel coordinate. The road queue holds 512 segments, matching one full VBO.
+The last revision with the direct V3D reference was 9dc9241.
 Batches flush before yielding or running out of space. A 320x106 RGB565
-surface uses black as a transparency key. Both GPU paths use opaque roofs and painter order. CPU mode uses translucent roofs
+surface uses black as a transparency key. GPU buildings use opaque roofs and painter order. CPU mode uses translucent roofs
 and outlines. Submission failure redraws the whole layer on the CPU.
 There is no UART, radio, internet access or
 real location logging in the app.
@@ -183,7 +183,7 @@ and programmable stages. The standalone subset here is for compilation.
 Build the kernel with -D CZ_MAP_BENCH -D CZ_V3D_STALL_BENCH -D CZ_CLOCK_BENCH.
 Leave Maps closed. Use czterm.py put to copy local tokyo.bin to
 /tmp/m-road.bin and plateau.bin to /tmp/m-city.bin. Run benchclock 250,
-qclocklog start, then mapbench native or mapbench gl. Inspect qclocklog
+qclocklog start, then mapbench gl. Inspect qclocklog
 dump and restore benchclock dynamic. Each run writes six RGB565 images
 to /tmp/map0.565 through /tmp/map5.565. The render counters are summed
 in VC4 event order 14–29. No map files are distributed here.
@@ -214,8 +214,7 @@ not an end-to-end frame rate. Search, projection and routing are unchanged.
 
 ## LCD stage timings (2026-12-29)
 
-With the diagnostic flags and RAM files above, run `mapbench native stages`
-or `mapbench gl stages` while Maps is closed and the LCD is on. This runs
+With the diagnostic flags and RAM files above, run `mapbench gl stages` while Maps is closed and the LCD is on. This runs
 the app draw function on a private RGB565 surface, flushes the application
 rectangle through the ST7789 driver, waits for DMA completion and restores
 the screen. It does not include the system status bar, window manager,
@@ -238,7 +237,7 @@ The modes below replace the last argument.
 
 For the logging control, bracket sample with qclocklog start and qclocklog
 dump. Save unprefixed stage lines as MODE-API-RUN.txt (e.g. stages-gl-1.txt,
-logging-native-1.txt). Run `python3 -B tools/maps/stages.py DIRECTORY` to
+logging-gl-1.txt). Run `python3 -B tools/maps/stages.py DIRECTORY` to
 create samples.csv and summary.csv. The output unit is microseconds.
 Each condition ran native, GL, GL, native on a 62.5 MHz pixel link, using
 the six views above, 60 steady views per backend. The main runs checked
@@ -294,10 +293,10 @@ the kernel uses a 640-byte row for normal rendering.
 ### Continuous LCD benchmark
 
 Use the same hardware setup as the LCD stage test. Run the following
-with Maps closed, replacing native with gl for the second renderer.
+with Maps closed.
 
-- `mapbench native serial` waits for the LCD after each frame.
-- `mapbench native stream` starts drawing again as soon as flush returns.
+- `mapbench gl serial` waits for the LCD after each frame.
+- `mapbench gl stream` starts drawing again as soon as flush returns.
   ST7789 snapshots changed pixels and can prepare the next transfer in
   its spare slot. The last transfer is drained before stopping the timer.
 
@@ -313,3 +312,15 @@ At 250 MHz V3D and 62.5 MHz SPI, four bursts per condition averaged
 driver and 9.808/9.876 ms on the two-slot driver. Serial controls were
 16.773/16.941 and 16.769/16.938 ms respectively. These are throughput
 figures. Normal navigation remains event-driven.
+
+### GL-only rendering
+
+The 512-segment road queue adds 6 KiB of static storage on AArch64.
+Its limit matches the interleaved VBO. Painter-order boundaries, tile I/O
+and the CPU fallback are preserved. In the Tokyo six-view test, increasing
+the queue from 256 to 512 reduced mean layer submissions from 4.67 to 3
+and keyed composition from 3.555 to 2.284 ms. With the accompanying GL
+replay change, the steady draw averaged 5.970 ms and the streamed interval
+9.704 ms. The latter includes the drain after 30 frames. The stage summary
+tool ignores serial and stream files because their six stage rows are
+warm-up only.
