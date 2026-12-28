@@ -52,6 +52,10 @@ per degree. The Tokyo graph, trip and pin always use the Tokyo origin.
 
 ## Before a stable national street format
 
+See the [SD storage design study](maps-storage.md) for the proposed catalogue,
+tile geometry, POI search and routing contracts. The following items still
+require implementation and validation.
+
 * Move area IDs, projections, bounds and available layers into a versioned
   catalogue shared by converters and readers.
 * Replace the 30-bit street cell mask with a multi-level tile directory,

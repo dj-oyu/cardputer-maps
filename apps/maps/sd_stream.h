@@ -1,0 +1,28 @@
+#pragma once
+#ifdef CZ_MAP_SD_TRIAL
+#include <cz/vfs.h>
+
+/* Single renderer. The caller retains the open, page-aligned payload file,
+ * but lends its cursor exclusively to this stream until close. */
+enum { SD_STREAM_NONE = 0, SD_STREAM_SYNC = 1, SD_STREAM_ASYNC = 2 };
+typedef struct {
+    u32 reads, bytes, io_us;           /* all seek + read requests, including hints */
+    u32 pref_reads, pref_bytes, pref_us;
+    u32 hits, misses, pref_hits;       /* unique demand pages, pref_hits within hits */
+    u32 evictions, wasted;             /* wasted = unused hinted pages evicted */
+    u32 wait_us, errors, scatter_bytes; /* waiting for outstanding I/O, failed reads, span copies */
+} sd_stream_stats_t;
+
+bool sd_stream_open(cz_file_t *file, u32 bytes, int mode);
+void sd_stream_close(void);
+void sd_stream_begin(void);
+/* Add actual ranges before hints where possible. At most 64 distinct
+ * demand pages. Extra hints are silently dropped. */
+bool sd_stream_need(u32 offset, u32 length, bool speculative);
+bool sd_stream_prepare(void);
+/* Only after prepare. Up to 32768 bytes, borrowed until the next data
+ * call, begin or close. Do not pass this storage directly to a GPU job. */
+const u8 *sd_stream_data(u32 offset, u32 length);
+void sd_stream_drain(void);
+void sd_stream_stats(sd_stream_stats_t *out);  /* cumulative since open */
+#endif

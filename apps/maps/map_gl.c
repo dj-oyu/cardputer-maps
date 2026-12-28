@@ -158,7 +158,7 @@ static float screen_coord(int fixed, int extent)
 
 bool map_gl_quad(const cz_map_pixel_t p[4], u8 r, u8 g, u8 b)
 {
-    if (count == LIMIT && !submit(false)) return false;
+    if (count > LIMIT - 6 && !submit(false)) return false;
     if (!mapped) {
         if (!ctx || !finish()) return false;
         cz_gl_bind(ctx);
@@ -180,3 +180,25 @@ bool map_gl_quad(const cz_map_pixel_t p[4], u8 r, u8 g, u8 b)
     count += 6;
     return true;
 }
+
+#ifdef CZ_MAP_SD_TRIAL
+
+bool map_triangle(const cz_map_pixel_t *p, u8 r, u8 g, u8 b) {
+    if (count == LIMIT && !submit(false))
+        return false;
+    if (!mapped) {
+        if (!ctx || !finish())
+            return false;
+        cz_gl_bind(ctx);
+        mapped = glMapBufferRange(GL_ARRAY_BUFFER, 0, LIMIT * sizeof(vertex_t), GL_MAP_WRITE_BIT);
+        if (!mapped)
+            return false;
+    }
+    for (int i = 0; i < 3; i++)
+        mapped[count++] =
+            (vertex_t){screen_coord(p[i].x * 16, WIDTH), screen_coord((p[i].y - TOP) * 16, HEIGHT),
+                       channel[r], channel[g], channel[b]};
+    return true;
+}
+
+#endif

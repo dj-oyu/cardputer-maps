@@ -1,0 +1,316 @@
+/* Experimental Tokyo stream. Included by tokyo.c for access to the same road
+ * queue and GL context. Manifest generated from the selected PC snapshot. */
+#include "tokyo_manifest.h"
+#include "sd_stream.h"
+#include <stdlib.h>
+#define MT "/sd/toklod/"
+static cz_file_t *city_file;
+static unsigned stream_mode = 2, prepare_us, visible_chunks, building_triangles, stream_failures,
+                dma_seen;
+static bool force_detail, have_previous;
+static cz_map_view_t previous_view;
+static u8 *idx, *chunk_bounds;
+static bool selected[ENTRY_COUNT];
+static u8 draw_passes[ENTRY_COUNT];
+static u32 crc_table[256];
+static u32 crc(const u8 *p, unsigned n) {
+    u32 v = ~0u;
+    while (n--)
+        v = crc_table[(v ^ *p++) & 255] ^ (v >> 8);
+    return ~v;
+}
+static u16 r16(const u8 *p) { return p[0] + 256u * p[1]; }
+static u32 r32(const u8 *p) { return r16(p) + 65536u * r16(p + 2); }
+static bool read_exact_file(const char *path, u8 *p, unsigned n) {
+    cz_file_t *f;
+    if (cz_open(path, CZ_O_RDONLY, &f) < 0)
+        return false;
+    bool ok = cz_fsize(f) == n && cz_read(f, p, n) == n;
+    cz_close(f);
+    return ok;
+}
+
+static void close_stream(void) {
+    if (city_file) {
+        sd_stream_close();
+        cz_close(city_file);
+    }
+    cz_free(idx);
+    idx = chunk_bounds = NULL;
+    city_file = NULL;
+}
+static bool mount_stream(void) {
+    for (unsigned i = 0; i < 256; i++) {
+        u32 x = i;
+        for (int k = 0; k < 8; k++)
+            x = (x >> 1) ^ ((x & 1) ? 0xedb88320u : 0);
+        crc_table[i] = x;
+    }
+
+    idx = cz_malloc(38 * ENTRY_COUNT);
+    if (!idx)
+        return false;
+    chunk_bounds = idx + 32 * ENTRY_COUNT;
+    if (!read_exact_file(MT "map.idx", idx, 32 * ENTRY_COUNT) ||
+        crc(idx, 32 * ENTRY_COUNT) != IDXCRC ||
+        !read_exact_file(MT "bounds.bin", chunk_bounds, 6 * ENTRY_COUNT) ||
+        crc(chunk_bounds, 6 * ENTRY_COUNT) != BNDCRC)
+        goto bad;
+    cz_file_t *f;
+    if (cz_open(MT "d0000.bin", CZ_O_RDONLY, &f) < 0)
+        goto bad;
+    if (cz_fsize(f) != SDLEN || !sd_stream_open(f, SDLEN, stream_mode)) {
+        cz_close(f);
+        goto bad;
+    }
+    city_file = f;
+    have_previous = false;
+    stream_failures = 0;
+    return true;
+bad:
+    close_stream();
+    return false;
+}
+static int chunk_origin(u8 *q, int a) {
+    int v = 0;
+    for (int k = 0; k < 4; k++)
+        v |= ((q[10] >> (2 * k + a)) & 1) << k;
+    return (int)r32(q + a * 4) * 32768 + v * 2048 - (a ? SDY : SDX);
+}
+
+static bool select_tiles(bool city, cz_map_point_t c, bool speculative) {
+    cz_map_point_t d = cz_map_extent(168, 61);
+    int lod = force_detail           ? 0
+              : cz_map_view.mpp == 1 ? 0
+              : cz_map_view.mpp == 2 ? 1
+              : cz_map_view.mpp == 4 ? 2
+                                     : 3;
+    for (unsigned i = 0; i < ENTRY_COUNT; i++) {
+        u8 *q = idx + 32 * i;
+        if (!speculative)
+            selected[i] = false;
+        if (q[9] != 255 && q[9] != lod)
+            continue;
+        int x = chunk_origin(q, 0) / 8, y = chunk_origin(q, 1) / 8, z = 256;
+        int pad = q[8] == 2 ? 64 * cz_map_view.mpp : 2;
+        if (q[8] == 7) {
+            if (!city)
+                continue;
+            x = (i16)r16(chunk_bounds + 6 * i);
+            y = (i16)r16(chunk_bounds + 6 * i + 2);
+            z = 0;
+            pad = r16(chunk_bounds + 6 * i + 4);
+        }
+        if (x > c.east + d.east + pad || x + z < c.east - d.east - pad ||
+            y > c.north + d.north + pad || y + z < c.north - d.north - pad)
+            continue;
+        if (speculative && selected[i])
+            continue;
+        if (!sd_stream_need(r32(q + 20), r32(q + 24), speculative))
+            return false;
+        if (!speculative) {
+            selected[i] = true;
+            visible_chunks++;
+        }
+    }
+    return true;
+}
+/* Bounds-check variable records before handing any bytes to GL. */
+static bool validate_chunk(unsigned i, const u8 *a, u32 len) {
+    if (!a || len < 8 || crc(a, len) != r32(idx + 32 * i + 28))
+        return false;
+    int layer = idx[32 * i + 8];
+    if (memcmp(a, layer == 1 ? "GEO2" : layer == 2 ? "LBL2" : "B3D2", 4))
+        return false;
+    unsigned count = r16(a + 4);
+    a += 8;
+    len -= 8;
+    draw_passes[i] = 0;
+    while (count--) {
+        if (len < 16)
+            return false;
+        unsigned size;
+        if (layer == 2) {
+            if (a[14] > 96)
+                return false;
+            size = 16 + a[14];
+            draw_passes[i] = 128;
+        } else if (layer == 7) {
+            if (len < 20)
+                return false;
+            unsigned n = r16(a + 16), nt = r16(a + 18);
+            size = 20 + 6 * n + 8 * nt;
+            if (size > len || n > 2048)
+                return false;
+            for (unsigned v = 0; v < nt; v++)
+                for (int h = 0; h < 3; h++)
+                    if (r16(a + 20 + 6 * n + 8 * v + 2 * h) >= n)
+                        return false;
+            draw_passes[i] = 64;
+        } else {
+            unsigned n = a[14], nt = a[15];
+            size = 16 + 4 * n + nt * 3;
+            if (layer != 1 || a[10] < 1 || a[10] > 6 || size > len || n > 128)
+                return false;
+            for (unsigned j = 0; j < nt * 3; j++)
+                if (a[16 + n * 4 + j] >= n)
+                    return false;
+            draw_passes[i] |= 1u << (a[10] - 1);
+        }
+        size = (size + 3) & ~3u;
+        if (size > len)
+            return false;
+        len -= size;
+        a += size;
+    }
+    return !len;
+}
+#ifdef CZ_MAP_DMA_PROBE
+extern bool map_sd_dma_active(void);
+#endif
+static bool prepare_view(bool city) {
+    u64 t = cz_time_us();
+    visible_chunks = building_triangles = dma_seen = 0;
+    sd_stream_begin();
+    cz_map_point_t c = cz_map_view.center;
+    if (!select_tiles(city, c, false))
+        return false;
+    if (stream_mode && have_previous && previous_view.mpp == cz_map_view.mpp &&
+        previous_view.sine == cz_map_view.sine && previous_view.cosine == cz_map_view.cosine) {
+        int dx = c.east - previous_view.center.east, dy = c.north - previous_view.center.north;
+        if ((dx || dy) && abs(dx) <= 256 && abs(dy) <= 256) {
+            cz_map_point_t next = {c.east + dx, c.north + dy};
+            if (!select_tiles(city, next, true))
+                return false;
+        }
+    }
+    previous_view = cz_map_view;
+    have_previous = true;
+    if (!sd_stream_prepare())
+        return false;
+    prepare_us = cz_time_us() - t;
+    for (unsigned i = 0; i < ENTRY_COUNT; i++)
+        if (selected[i]) {
+            u8 *q = idx + i * 32;
+            if (!validate_chunk(i, sd_stream_data(r32(q + 20), r32(q + 24)), r32(q + 24)))
+                return false;
+        }
+    return true;
+}
+static cz_map_pixel_t project_point(int x, int y, int h) {
+    cz_map_view_t *v = &cz_map_view;
+    x -= 8 * v->center.east;
+    y -= 8 * v->center.north;
+    return (cz_map_pixel_t){160 + ((x * v->cosine - y * v->sine) / 16384 + h / 6) / (8 * v->mpp),
+                            87 - ((x * v->sine + y * v->cosine) / 16384 + h / 2) / (8 * v->mpp)};
+}
+static cz_map_pixel_t projected_vertices[2048];
+extern bool map_triangle(const cz_map_pixel_t *p, u8 r, u8 g, u8 b);
+static bool draw_stream(bool city) {
+    replay_roads = false;
+    if (!prepare_view(city))
+        return false;
+    cz_map_pixel_t *p = projected_vertices;
+    int m = cz_map_view.mpp;
+    used_v3d = false;
+    pipeline = true;
+    for (int pass = 1; pass <= 8; pass++) {
+        if (pass == 7) {
+            drain_roads(CONTINUE);
+            if (!buildings_begin())
+                return false;
+        }
+        if (pass == 8) {
+            if (!buildings_flush())
+                return false;
+            used_v3d = city;
+        }
+        for (unsigned i = 0; i < ENTRY_COUNT; i++) {
+            if (!selected[i] || !(draw_passes[i] & (1u << (pass - 1))))
+                continue;
+            u8 *q = idx + 32 * i;
+            if (q[8] != (pass < 7 ? 1 : pass == 7 ? 7 : 2))
+                continue;
+            int x = chunk_origin(q, 0), y = chunk_origin(q, 1);
+            const u8 *a = sd_stream_data(r32(q + 20), r32(q + 24));
+            if (!a)
+                return false;
+#ifdef CZ_MAP_DMA_PROBE
+            if (!dma_seen && map_sd_dma_active())
+                dma_seen = 1;
+#endif
+            unsigned count = r16(a + 4);
+            a += 8;
+            while (count--) {
+                if (pass == 8) {
+                    cz_map_pixel_t at = project_point(x + r16(a + 8), y + r16(a + 10), 0);
+                    char s[97] = {0};
+                    memcpy(s, a + 16, a[14]);
+                    if (at.x > 105 && at.x < 205 && at.y > 65 && at.y < 104)
+                        at.y = 106;
+                    if (at.x >= 25 && at.x < 292 && at.y > 40 && at.y < 120) {
+                        cz_gfx_text(at.x - 20, at.y, s, &cz_font_6x8, CZ_RGB(36, 63, 72), CZ_WHITE);
+                    }
+                    a += (16 + a[14] + 3) & ~3;
+                    continue;
+                }
+                if (pass == 7) {
+                    int vx = (int)r32(a + 8) - SDX, vy = (int)r32(a + 12) - SDY;
+                    unsigned nv = r16(a + 16), nt = r16(a + 18);
+                    if (nv > 2048)
+                        return false;
+                    a += 20;
+                    for (unsigned j = 0; j < nv; j++, a += 6)
+                        p[j] =
+                            project_point(vx + (i16)r16(a), vy + (i16)r16(a + 2), (i16)r16(a + 4));
+                    for (unsigned j = 0; j < nt; j++, a += 8) {
+                        cz_map_pixel_t t[3] = {p[r16(a)], p[r16(a + 2)], p[r16(a + 4)]};
+                        if (((t[1].x - t[0].x) * (t[2].y - t[0].y) ==
+                                 (t[2].x - t[0].x) * (t[1].y - t[0].y) ||
+                             (t[0].y < 34 && t[1].y < 34 && t[2].y < 34) ||
+                             (t[0].y >= 140 && t[1].y >= 140 && t[2].y >= 140) ||
+                             (t[0].x < 0 && t[1].x < 0 && t[2].x < 0) ||
+                             (t[0].x >= 320 && t[1].x >= 320 && t[2].x >= 320)))
+                            continue;
+                        int col = a[6];
+                        if (!map_triangle(t, col * 3 / 4, 20 + col * 4 / 5, 36 + col * 5 / 6))
+                            return false;
+                        building_triangles++;
+                    }
+                    a += 2 * (nv & 1);
+                    continue;
+                }
+                int nv = a[14], nt = a[15];
+                const u8 *v = a + 16, *f = v + 4 * nv;
+                int style = a[10];
+                a = f + ((nt * 3 + 3) & ~3);
+                if (style != pass)
+                    continue;
+                for (int j = 0; j < nv; j++, v += 4)
+                    p[j] = project_point(x + r16(v), y + r16(v + 2), 0);
+                if (nt) {
+                    cz_color_t col = pass == 1   ? CZ_RGB(167, 211, 157)
+                                     : pass == 2 ? CZ_RGB(116, 193, 228)
+                                                 : CZ_RGB(211, 207, 197);
+                    for (int j = 0; j < nt; j++, f += 3) {
+                        cz_map_pixel_t t[3] = {p[f[0]], p[f[1]], p[f[2]]};
+                        cz_map_fill(t, 3, col, 255);
+                    }
+                } else
+                    for (int j = 1; j < nv; j++) {
+                        if (pass == 4)
+                            cz_gfx_line_w(p[j - 1].x, p[j - 1].y, p[j].x, p[j].y, 1,
+                                          CZ_RGB(149, 141, 142));
+                        else {
+                            if (queued == MAP_ROAD_CHUNK)
+                                drain_roads(CONTINUE);
+                            roads[queued++] =
+                                (road_t){p[j - 1], p[j], 1 + (pass == 5 ? 5 : 10) / m, pass == 6};
+                        }
+                    }
+            }
+        }
+    }
+    pipeline = false;
+    return !replay_roads;
+}

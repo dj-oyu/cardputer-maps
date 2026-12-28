@@ -1,0 +1,272 @@
+#ifdef CZ_MAP_SD_TRIAL
+#include "sd_stream.h"
+#include <cz/kernel.h>
+#include <cz/mem.h>
+#include <string.h>
+
+/* One cooperative reader, one immutable file. At most one thread is in
+ * fill() at a time. The worker cannot change any current-frame slot. */
+enum { PAGE = 4096, SLOTS = 64, RUN = 8 };
+typedef struct {
+    u32 page[SLOTS];
+    unsigned count;
+} plan_t;
+typedef struct {
+    u32 page;
+    u64 stamp;
+    bool pinned, speculative;
+} slot_t;
+
+static struct {
+    cz_file_t *file;
+    u32 size;
+    int mode;
+    void *storage;
+    u8 *data, *scratch;
+    slot_t slot[SLOTS];
+    u64 tick;
+    plan_t demand, hints, pending;
+    sd_stream_stats_t stats;
+    cz_thread_t *worker;
+    cz_waitq_t wake, done;
+    bool busy, cancel, stop, ready, failed;
+} s;
+
+/* Insert in file order and coalesce duplicate requests before I/O. */
+static bool insert(plan_t *p, u32 page)
+{
+    unsigned i = 0;
+    while (i < p->count && p->page[i] < page) ++i;
+    if (i < p->count && p->page[i] == page) return true;
+    if (p->count == SLOTS) return false;
+    for (unsigned j = p->count; j > i; --j) p->page[j] = p->page[j-1];
+    p->page[i] = page;
+    p->count++;
+    return true;
+}
+
+static int find_page(u32 page)
+{
+    for (int i = 0; i < SLOTS; ++i)
+        if (s.slot[i].stamp && s.slot[i].page == page) return i;
+    return -1;
+}
+
+/* Choose a consecutive destination to read directly into the cache. Use
+ * empty slots first and otherwise minimize the age of the newest victim. */
+static unsigned destination(unsigned *n)
+{
+    unsigned best = SLOTS, longest = 0;
+    u64 oldest = ~(u64)0;
+    for (unsigned i = 0; i < SLOTS; ++i) {
+        u64 newest = 0;
+        unsigned j = 0;
+        while (j < *n && i+j < SLOTS && !s.slot[i+j].pinned) {
+            if (s.slot[i+j].stamp > newest) newest = s.slot[i+j].stamp;
+            ++j;
+        }
+        if (j > longest || (j == longest && newest < oldest)) {
+            best = i;
+            longest = j;
+            oldest = newest;
+            if (j == *n && !newest) break;
+        }
+    }
+    *n = longest;
+    return best;
+}
+
+static bool fill(const plan_t *p, bool hint)
+{
+    plan_t misses = {0};
+    for (unsigned i = 0; i < p->count; ++i) {
+        int j = find_page(p->page[i]);
+        if (j < 0) {
+            misses.page[misses.count++] = p->page[i];
+            if (!hint) ++s.stats.misses;
+        } else {
+            slot_t *slot = &s.slot[j];
+            slot->pinned = true;
+            if (!hint) {
+                ++s.stats.hits;
+                if (slot->speculative) ++s.stats.pref_hits;
+                slot->speculative = false;
+                slot->stamp = ++s.tick;
+            }
+        }
+    }
+    for (unsigned i = 0; i < misses.count;) {
+        if (hint && s.cancel) break;
+        unsigned n = 1;
+        u32 first = misses.page[i];
+        while (n < RUN && i+n < misses.count && misses.page[i+n] == first+n) ++n;
+        unsigned start = destination(&n);
+        if (!n) return hint;
+        for (unsigned j = start; j < start+n; ++j) {
+            slot_t *slot = &s.slot[j];
+            if (slot->stamp) {
+                ++s.stats.evictions;
+                if (slot->speculative) ++s.stats.wasted;
+            }
+            slot->stamp = 0; /* failed or partial reads must never hit */
+        }
+        u32 offset = first*PAGE, length = n*PAGE;
+        u64 begin = cz_time_us();
+        bool ok = cz_seek(s.file, offset, CZ_SEEK_SET) == offset &&
+                  cz_read(s.file, s.data + start*PAGE, length) == length;
+        u32 elapsed = (u32)(cz_time_us() - begin);
+        ++s.stats.reads;
+        s.stats.bytes += length;
+        s.stats.io_us += elapsed;
+        if (hint) {
+            ++s.stats.pref_reads;
+            s.stats.pref_bytes += length;
+            s.stats.pref_us += elapsed;
+        }
+        if (!ok) {
+            ++s.stats.errors;
+            return false;
+        }
+        for (unsigned j = 0; j < n; ++j)
+            s.slot[start+j] = (slot_t){first+j, ++s.tick, true, hint};
+        i += n;
+        if (i < misses.count) cz_yield();
+    }
+    return true;
+}
+
+static void prefetch(void *unused)
+{
+    (void)unused;
+    for (;;) {
+        while (!s.busy && !s.stop) cz_waitq_wait(&s.wake, -1);
+        if (s.stop) break;
+        /* On a speculative failure leave the missing pages for demand I/O. */
+        fill(&s.pending, true);
+        s.busy = false;
+        cz_waitq_wake_all(&s.done);
+    }
+}
+
+void sd_stream_drain(void)
+{
+    if (!s.busy) return;
+    u64 t = cz_time_us();
+    while (s.busy) cz_waitq_wait(&s.done, -1);
+    s.stats.wait_us += (u32)(cz_time_us() - t);
+}
+
+void sd_stream_close(void)
+{
+    if (s.worker) {
+        s.cancel = true;
+        s.stop = true;
+        cz_waitq_wake_all(&s.wake);
+        cz_thread_join(s.worker);
+    }
+    if (s.storage) cz_free(s.storage);
+    memset(&s, 0, sizeof(s));
+}
+
+bool sd_stream_open(cz_file_t *file, u32 bytes, int mode)
+{
+    if (s.file || !file || !bytes || bytes % PAGE || mode < 0 || mode > SD_STREAM_ASYNC ||
+        cz_fsize(file) != bytes) return false;
+    s.storage = cz_malloc((SLOTS + RUN)*PAGE + 63);
+    if (!s.storage) return false;
+    /* The SD driver handles cache maintenance on aligned cached buffers. */
+    s.data = (u8 *)(((uintptr_t)s.storage + 63) & ~(uintptr_t)63);
+    s.scratch = s.data + SLOTS*PAGE;
+    s.size = bytes;
+    s.file = file;
+    s.mode = mode;
+    if (mode == SD_STREAM_ASYNC) {
+        cz_waitq_init(&s.wake);
+        cz_waitq_init(&s.done);
+        s.worker = cz_thread_create("maps-sd", prefetch, NULL, 16*1024, CZ_PRIO_NORMAL);
+        if (!s.worker) {
+            sd_stream_close();
+            return false;
+        }
+    }
+    return true;
+}
+
+void sd_stream_begin(void)
+{
+    /* Build the new plan while the previous speculative read finishes. */
+    s.demand.count = s.hints.count = 0;
+    s.failed = s.ready = false;
+}
+
+static bool valid(u32 offset, u32 length)
+{
+    return s.file && length && offset < s.size && length <= s.size-offset;
+}
+
+bool sd_stream_need(u32 offset, u32 length, bool speculative)
+{
+    if (!valid(offset, length) || s.ready) return false;
+    if (speculative && s.mode == SD_STREAM_NONE) return true;
+    u32 end = (offset + length - 1)/PAGE;
+    for (u32 i = offset/PAGE; i <= end; ++i) {
+        if (!insert(speculative ? &s.hints : &s.demand, i)) {
+            if (speculative) break;
+            s.failed = true;
+            return false;
+        }
+    }
+    return true;
+}
+
+bool sd_stream_prepare(void)
+{
+    if (!s.file || s.failed || s.ready) return false;
+    /* Cancel unissued hints. A DMA already in flight owns its destination
+     * until completion. It remains useful if demand catches up with it. */
+    s.cancel = true;
+    sd_stream_drain();
+    s.cancel = false;
+    for (unsigned j = 0; j < SLOTS; ++j) s.slot[j].pinned = false;
+    if (!fill(&s.demand, false)) return false;
+    s.ready = true;
+    if (!s.hints.count) return true;
+    if (s.worker) {
+        s.pending = s.hints;
+        s.busy = true;
+        cz_waitq_wake_one(&s.wake);
+        cz_yield(); /* launch the first read before drawing */
+    } else {
+        fill(&s.hints, true);
+    }
+    return true;
+}
+
+const u8 *sd_stream_data(u32 offset, u32 length)
+{
+    if (!s.ready || !valid(offset, length) || length > RUN*PAGE) return NULL;
+    unsigned first = offset/PAGE, end = (offset+length-1)/PAGE;
+    int slots[RUN+1] = {0};
+    bool contiguous = true;
+    for (unsigned i = first; i <= end; ++i) {
+        int j = find_page(i);
+        if (j < 0 || !s.slot[j].pinned || s.slot[j].speculative) return NULL;
+        slots[i-first] = j;
+        if (j != slots[0] + (int)(i-first)) contiguous = false;
+    }
+    if (contiguous) return s.data + slots[0]*PAGE + offset%PAGE;
+    s.stats.scatter_bytes += length;
+    for (unsigned i = first, done = 0; i <= end; ++i) {
+        unsigned skip = i == first ? offset%PAGE : 0;
+        unsigned n = CZ_MIN(PAGE-skip, length-done);
+        memcpy(s.scratch+done, s.data + slots[i-first]*PAGE + skip, n);
+        done += n;
+    }
+    return s.scratch;
+}
+
+void sd_stream_stats(sd_stream_stats_t *out)
+{
+    if (out) *out = s.stats;
+}
+#endif

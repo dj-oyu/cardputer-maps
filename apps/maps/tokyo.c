@@ -101,8 +101,19 @@ static bool load(layer_t *layer, const char *path, bool buildings)
     return true;
 }
 
+#ifdef CZ_MAP_SD_TRIAL
+#include "sd_city.inc"
+#endif
+
 bool cz_map_open_city(void)
 {
+#ifdef CZ_MAP_SD_TRIAL
+    if (mount_stream() && load(&streets, MT "trip.bin", false)) {
+        gpu_roads=true;
+        return true;
+    }
+    close_stream();
+#endif
     tiled = cz_map_tiles_open();
     if (tiled && !load(&streets, "/sd/maps/trip.bin", false)) {
         cz_map_tiles_close();
@@ -115,6 +126,9 @@ bool cz_map_open_city(void)
 
 void cz_map_close_city(void)
 {
+#ifdef CZ_MAP_SD_TRIAL
+    close_stream();
+#endif
     projection=PROJ_CPU;
     gpu_roads=false;
     queued=0;
@@ -321,6 +335,19 @@ void cz_map_remote_city(u8 *data, size_t size)
 
 void cz_map_city(bool buildings, bool cpu_only)
 {
+#ifdef CZ_MAP_SD_TRIAL
+    if (city_file) {
+        clear_map();
+        if (!draw_stream(buildings)) {
+            stream_failures++;
+            pipeline=false;
+            buildings_close();
+            clear_map();
+            cz_ui_toast("Tile unavailable",1000);
+        }
+        return;
+    }
+#endif
     MP_START(t_city);
     clear_map();
     label_pass = false;
@@ -416,6 +443,9 @@ void map_profile_submit(u64 start)
     }
 }
 
+#ifdef CZ_MAP_SD_TRIAL
+#include "sd_bench.inc"
+#endif
 static int mapbench(cz_tty_t *tty,int argc,char **argv)
 {
     if (map_profile_busy || streets.data || argc<2 || argc>3) return 1;
