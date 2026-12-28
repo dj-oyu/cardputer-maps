@@ -98,7 +98,7 @@ Keep the new policy opt-in while evaluating a distant-view fallback.
 ## Extended ELF GL comparison
 
 Use the same mkelfapp command with -D LM_EXTENDED to compile the actual
-map_gl.c shaders and mapped VBO path. Upload the binary and model files
+map_gl.c shaders and mapped VBO path. Add -D LM_NC for firmware without the cached ELF target. Upload the binary and model files
 once. Launch it on both kernels under the same GPU grant and clock setting.
 Collect elfgl.txt and p*.raw into separate before and after directories.
 This shorter test uses a fixed 15-degree view, one warm-up and four timed
@@ -150,3 +150,30 @@ Zero the mean of the 20 per-condition medians fell from 1776 to 656 us
 with the new OS and app. With just the app change it was 712 us and
 with just the OS change 1710 us. These figures exclude LCD and SD.
 The full road and building replay did not show a corresponding speedup.
+
+
+## Driver-managed bounds
+
+The application now hands the full image to the keyed compositor. The
+GL implementation derives an envelope for supported position transforms
+and preserves the caller's clip. Older drivers can still composite the
+whole image. Black is transparent here, so a colour-replacing framebuffer
+blit would change the result.
+
+For the baseline use Maps 3d37e8f and OS 2be7788. For the new build
+compile the same LM_EXTENDED and LM_PROFILE flags without LM_NC. To
+measure the contribution of the cached output on the new kernel, also
+build with LM_NC. Use separate output directories for each run.
+
+Cardputer Zero, 250 MHz target, mean of 20 medians in microseconds.
+All 20 reference images matched on both final launches.
+
+| Configuration | Draw including keyed composition | Composition |
+|---|---:|---:|
+| Application bounds, uncached ELF buffers | 656.60 | 287.80 |
+| GL bounds, cached vertex buffer, uncached output | 703.40 | 305.02 |
+| GL bounds, cached vertex buffer and output | 469.85 | 53.00 |
+
+The kernel's full-map replay already had a cached target. Including SD
+and LCD, modes 6 and 9 each took about 0.35% longer over 96 frames
+(one timed pass per mode). All verification frame hashes matched.

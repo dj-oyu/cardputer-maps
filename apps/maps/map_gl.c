@@ -13,13 +13,6 @@ static vertex_t *mapped;
 static unsigned count;
 static cz_gl_fence_t fence;
 static bool retained;
-/* Accumulate through kicks and retained batches. Roads usually span the
- * view. Standalone building layers need only their projected envelope. */
-static cz_rect_t bounds = {WIDTH, TOP + HEIGHT, 0, TOP};
-static void reset_bounds(void)
-{
-    bounds = (cz_rect_t){WIDTH, TOP + HEIGHT, 0, TOP};
-}
 static float channel[256];
 
 void map_gl_close(void)
@@ -30,7 +23,6 @@ void map_gl_close(void)
         fence = 0;
     }
     retained = false;
-    reset_bounds();
     if (mapped) {
         cz_gl_bind(ctx);
         glUnmapBuffer(GL_ARRAY_BUFFER);
@@ -151,19 +143,7 @@ bool map_gl_flush(void)
     }
     retained = false;
     MP_START(t_blit);
-    /* Leave a pixel for raster rounding and align reads to 16 bytes.
-     * Keep the full source stride and preserve the caller's clip. */
-    cz_rect_t crop = {CZ_MAX(0, bounds.x0 - 1) & ~7, CZ_MAX(TOP, bounds.y0 - 1),
-                      CZ_MIN(WIDTH, bounds.x1 + 9) & ~7, CZ_MIN(TOP + HEIGHT, bounds.y1 + 2)};
-    reset_bounds();
-    cz_rect_t saved;
-    bool full = cz_rect_area(&crop) == WIDTH * HEIGHT;
-    if (!full) cz_gfx_get_clip(&saved);
-    if (full || cz_rect_intersect(&crop, &crop, &saved)) {
-        if (!full) cz_gfx_set_clip(&crop);
-        cz_gfx_blit_key(0, TOP, WIDTH, HEIGHT, map_profile_source(pixels), CZ_BLACK);
-        if (!full) cz_gfx_set_clip(&saved);
-    }
+    cz_gfx_blit_key(0, TOP, WIDTH, HEIGHT, map_profile_source(pixels), CZ_BLACK);
     MP_END(t_blit, MP_BLIT);
     return true;
 }
@@ -229,7 +209,6 @@ bool map_gl_quad(const cz_map_pixel_t p[4], u8 r, u8 g, u8 b)
     emit_vertex(dst + 3, a, red, green, blue);
     emit_vertex(dst + 4, c, red, green, blue);
     emit_vertex(dst + 5, screen_xy(p[3], false), red, green, blue);
-    bounds = cz_rect_xywh(0, TOP, WIDTH, HEIGHT);
     count += 6;
     return true;
 }
@@ -252,12 +231,6 @@ bool map_triangle(const cz_map_pixel_t *p, u8 r, u8 g, u8 b) {
     emit_vertex(dst, screen_xy(p[0], true), red, green, blue);
     emit_vertex(dst + 1, screen_xy(p[1], true), red, green, blue);
     emit_vertex(dst + 2, screen_xy(p[2], true), red, green, blue);
-    for (int i = 0; i < 3; ++i) {
-        bounds.x0 = CZ_MIN(bounds.x0, p[i].x);
-        bounds.y0 = CZ_MIN(bounds.y0, p[i].y);
-        bounds.x1 = CZ_MAX(bounds.x1, p[i].x);
-        bounds.y1 = CZ_MAX(bounds.y1, p[i].y);
-    }
     count += 3;
     return true;
 }

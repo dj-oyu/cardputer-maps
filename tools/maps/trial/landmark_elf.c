@@ -10,8 +10,10 @@
 #ifdef LM_EXTENDED
 #include <cz/v3d.h>
 #define CZ_MAP_SD_TRIAL 1
-/* Only the kernel can request a cached target. */
+/* Use LM_NC to run against the original ELF ABI or isolate VBO changes. */
+#ifdef LM_NC
 #define cz_gl_create_cached(w,h) NULL
+#endif
 #ifdef LM_PROFILE
 #include "map_profile.h"
 #undef MP_START
