@@ -1,3 +1,4 @@
+#include "map_profile.h"
 /* Private PLATEAU renderer. Drain the shared NV buffer before each yield. */
 #include "buildings.h"
 #include "map_gl.h"
@@ -53,8 +54,12 @@ bool buildings_flush(void)
         .clear_rgb565 = CZ_BLACK, .fs_id = CZ_V3D_FS_GOURAUD
     };
     count = 0;
+    MP_START(t_submit);
     if (cz_v3d_submit_frame(&frame, NULL) < 0) return false;
-    cz_gfx_blit_key(0, TOP, WIDTH, HEIGHT, pixels, CZ_BLACK);
+    map_profile_submit(t_submit);
+    MP_START(t_blit);
+    cz_gfx_blit_key(0, TOP, WIDTH, HEIGHT, map_profile_source(pixels), CZ_BLACK);
+    MP_END(t_blit, MP_BLIT);
     return true;
 }
 

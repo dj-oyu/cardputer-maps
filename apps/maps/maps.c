@@ -1,3 +1,4 @@
+#include "map_profile.h"
 #include <cz/ui.h>
 #include <math.h>
 #include <stdio.h>
@@ -199,6 +200,22 @@ static void draw(unsigned rate, bool paused)
                 "M Maps  S Search  W Pin  I/O Zoom  H Help",SMALL,CZ_WHITE,INK);
 }
 
+#if defined(CZ_MAP_BENCH) && defined(CZ_V3D_STALL_BENCH)
+/* Recreate the same three viewpoints as mapbench, with the navigation UI. */
+void map_profile_draw(bool boxes, unsigned k)
+{
+    buildings = boxes;
+    cpu_only = routing = false;
+    heading = k != 0;
+    nav.gnss.course_deg = course = k*27;
+    nav.center = nav.position = cz_map_route[k*(cz_map_route_count-1)/4];
+    nav.mpp = 4-k;
+    nav.trail[0].point = nav.position;
+    draw(8, true);
+}
+void map_profile_reset(void) { cz_map_reset(&nav); }
+#endif
+
 static void help(void)
 {
     static const char *rows[] = {
@@ -220,6 +237,10 @@ static void help(void)
 static void maps_main(void *arg)
 {
     (void)arg;
+#if defined(CZ_MAP_BENCH) && defined(CZ_V3D_STALL_BENCH)
+    if (map_profile_busy) return;
+    map_profile_busy = true;
+#endif
     available = cz_map_open_city();
     cpu_only = buildings = heading = routing = false;
     course = path_count = 0;
@@ -369,6 +390,9 @@ static void maps_main(void *arg)
     cz_map_trip_clear();
     cz_map_region_reset();
     cz_map_close_city();
+#if defined(CZ_MAP_BENCH) && defined(CZ_V3D_STALL_BENCH)
+    map_profile_busy = false;
+#endif
 }
 
 CZ_APP(maps, .title = "Maps", .main = maps_main, .glyph = 'M',

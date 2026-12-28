@@ -65,3 +65,9 @@ to compare five scans per worker limit. For street and building transforms
 run `mapgeom tokyo`, `mapgeom sapporo` or `mapgeom plateau`. See the
 [benchmark guide](modules/maps.md#vector-search-and-benchmark).
 QEMU reports QPU unavailable.
+
+### Diagnostic builds
+
+With Maps closed and the LCD on, `mapbench native stages` and
+`mapbench gl stages` measure application drawing through display transfer
+completion. See [setup and control runs](modules/maps.md#lcd-stage-timings-2026-12-29).

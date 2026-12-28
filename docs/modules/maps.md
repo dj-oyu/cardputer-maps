@@ -188,7 +188,7 @@ dump and restore benchclock dynamic. Each run writes six RGB565 images
 to /tmp/map0.565 through /tmp/map5.565. The render counters are summed
 in VC4 event order 14–29. No map files are distributed here.
 
-At 250 MHz the original direct build averaged 39.631 ms. The dual-backend
+At 250 MHz the original direct build averaged 39.631 ms. These historical offscreen measurements include per-pass mailbox clock reads. See the LCD measurements below for their cost. The dual-backend
 build ran GL, direct, direct, GL. Each run draws six sweeps of three
 Tokyo route positions (first, quarter, halfway by point index), paired
 with and without PLATEAU at 4, 3 and 2 metres per pixel and headings
@@ -211,3 +211,67 @@ transfer and image checks.
 All six 320 × 106 GL outputs matched the original direct renderer byte
 for byte. This is a comparison of two GPU layers in the Tokyo preview,
 not an end-to-end frame rate. Search, projection and routing are unchanged.
+
+## LCD stage timings (2026-12-29)
+
+With the diagnostic flags and RAM files above, run `mapbench native stages`
+or `mapbench gl stages` while Maps is closed and the LCD is on. This runs
+the app draw function on a private RGB565 surface, flushes the application
+rectangle through the ST7789 driver, waits for DMA completion and restores
+the screen. It does not include the system status bar, window manager,
+input processing, frame pacing or the panel's physical scanout. A sample
+of the private surface is written to /tmp/stage.565. Use czterm.py for
+all interaction.
+
+Use `benchclock 250` before each run, check `benchclock status` afterwards
+and return to `benchclock dynamic`. Leave qclocklog off for primary timings.
+The modes below replace the last argument.
+
+|Mode|Measurement|
+|---|---|
+|stages|Map, navigation overlay and LCD with stage timers|
+|city|Only the 320 × 106 city and its LCD rectangle|
+|plain|App draw and LCD totals without internal timing|
+|sample|Stage timers plus V3D performance counter sampling|
+|still|Repeat one unchanged view with buildings to check LCD suppression|
+|copy|Diagnostic only. Copy each GPU result into a reusable 67,840-byte heap buffer before keyed composition|
+
+For the logging control, bracket sample with qclocklog start and qclocklog
+dump. Save unprefixed stage lines as MODE-API-RUN.txt (e.g. stages-gl-1.txt,
+logging-native-1.txt). Run `python3 -B tools/maps/stages.py DIRECTORY` to
+create samples.csv and summary.csv. The output unit is microseconds.
+Each condition ran native, GL, GL, native on a 62.5 MHz pixel link, using
+the six views above, 60 steady views per backend. The main runs checked
+clock rates outside the timer. No LCD samples had to be excluded.
+
+|Mean ms per view|Direct|GL|
+|---|---:|---:|
+|CPU map traversal, projection, culling and base drawing (residual)|1.734|1.735|
+|Road batches and vertex preparation|0.429|0.502|
+|Building processing and vertex preparation|0.111|0.124|
+|Labels and explicit yields|0.116|0.116|
+|V3D bin pass to completion|0.198|0.205|
+|V3D render pass to completion|0.367|0.408|
+|Remaining submission work|0.047|0.522|
+|Black-key layer composition|26.032|26.035|
+|Navigation and app UI|0.705|0.704|
+|LCD difference scan, staging and enqueue|0.774|0.774|
+|LCD wait after enqueue|8.799|8.798|
+|Total through LCD idle|39.312|39.923|
+
+Driver link busy time (8.82 ms) overlaps the last two rows. The average
+transfer was about 34,200 pixels in 2.5 bands. The unchanged view sent zero
+pixels and took 0.100 ms for the LCD check. The RAM file read and validation
+averaged 0.228 ms once per run, outside the table. The benchmark changes
+viewpoints and layer visibility, so a slow walk can transfer fewer pixels.
+
+Plain totals were 39.301/39.924 ms. Counter sampling took 39.365/39.988 ms.
+Adding per-pass measured clock queries raised totals to 49.938/50.523 ms.
+Do not attribute the roughly 10.5 ms mailbox cost to the GPU.
+
+Each view composites an average of 4.67 full 320 × 106 surfaces from
+non-cacheable DMA memory. In copy mode, staging in cached memory took
+3.16 ms and the same keyed blit took 2.02 ms. Combined totals including
+LCD were 18.464/19.071 ms. The six map-area hashes matched the normal
+app draw. This control changes source access locality, not rendering or
+transfer size. It does not change production rendering.

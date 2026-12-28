@@ -1,3 +1,4 @@
+#include "map_profile.h"
 /* OpenGL ES 2 geometry for roads and PLATEAU. Keep the native renderer's
  * 12.4 coordinates until the vertex shader, including subpixel road joins. */
 #include "map_gl.h"
@@ -72,6 +73,7 @@ fail:
 bool map_gl_flush(void)
 {
     if (!mapped) return true;
+    MP_START(t_submit);
     bool ok = glUnmapBuffer(GL_ARRAY_BUFFER);
     mapped = NULL;
     if (ok) {
@@ -86,7 +88,10 @@ bool map_gl_flush(void)
         map_gl_close();
         return false;
     }
-    cz_gfx_blit_key(0, TOP, WIDTH, HEIGHT, pixels, CZ_BLACK);
+    map_profile_submit(t_submit);
+    MP_START(t_blit);
+    cz_gfx_blit_key(0, TOP, WIDTH, HEIGHT, map_profile_source(pixels), CZ_BLACK);
+    MP_END(t_blit, MP_BLIT);
     return true;
 }
 
