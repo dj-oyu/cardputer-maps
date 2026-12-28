@@ -2,13 +2,19 @@
 
 Launch with `app maps`. See [controls](../USAGE.md#maps). The receiver is always
 simulated. The CPU draws the base map. On hardware, the road and PLATEAU GPU layers use OpenGL.
-A mapped stream VBO holds up to 3,072 vertices with interleaved XY and RGB.
+A mapped stream VBO holds up to 6,144 vertices with interleaved XY and RGB.
 A linked GLSL vertex shader transforms screen coordinates and the fragment
 shader writes the interpolated colour. Positions are centred and biased
 outwards by a quarter of one 12.4 unit so truncation in the VC4 viewport
-conversion preserves the intended subpixel coordinate. The road queue holds 512 segments, matching one full VBO.
+conversion preserves the intended subpixel coordinate. The road queue holds 511 segments (3,066 vertices).
 The last revision with the direct V3D reference was 9dc9241.
-Batches flush before yielding or running out of space. A 320x106 RGB565
+On resident Tokyo data with CPU or NEON projection, the first full road
+queue can run asynchronously while the CPU prepares more geometry. A fence
+protects reuse of the target. The remaining roads and buildings share a
+draw when they fit. Subsequent draws retain the GPU colour buffer, so the
+CPU composites the finished overlay once. Tile reads, remote maps and QPU
+projection keep separate submission boundaries. This requires a CardputerOS
+kernel with `cz_gl_create_cached` and GL fence support. The cached 320x106 RGB565
 surface uses black as a transparency key. GPU buildings use opaque roofs and painter order. CPU mode uses translucent roofs
 and outlines. Submission failure redraws the whole layer on the CPU.
 There is no UART, radio, internet access or

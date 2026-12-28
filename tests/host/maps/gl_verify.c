@@ -1,13 +1,14 @@
 /* Check the GL stream without a device. */
 #include "buildings.h"
+#include "map_gl.h"
 #include <cz/gl.h>
 #include <assert.h>
 #include <stdio.h>
 
-static float stream[3072*5];
+static float stream[MAP_GL_QUADS*6*5];
 static u16 surface[320*106];
 static bool active, mapped, fail_map, fail_draw;
-static int draws, tris, last_tris, destroyed;
+static int clears, waits, draws, tris, last_tris, destroyed;
 static cz_gl_ctx_t *ctx;
 
 cz_gl_ctx_t *cz_gl_create(int w, int h)
@@ -15,6 +16,24 @@ cz_gl_ctx_t *cz_gl_create(int w, int h)
     assert(!ctx && w == 320 && h == 106);
     return ctx = (cz_gl_ctx_t *)surface;
 }
+static bool pending;
+cz_gl_ctx_t *cz_gl_create_cached(int w, int h) { return cz_gl_create(w,h); }
+void cz_yield(void) { assert(pending); }
+cz_gl_fence_t cz_gl_submit(cz_gl_ctx_t *c)
+{
+    assert(c == ctx && active && !pending && !mapped);
+    pending = true;
+    active = false;
+    return 7;
+}
+int cz_gl_fence_wait(cz_gl_fence_t f, int ms)
+{
+    assert(pending && f == 7 && ms == -1);
+    pending = false;
+    ++waits;
+    return 0;
+}
+u32 cz_gl_triangles_last(cz_gl_ctx_t *c) { assert(c == ctx && !pending); return tris; }
 void cz_gl_destroy(cz_gl_ctx_t *c)
 {
     assert(c == ctx && !active && !mapped);
@@ -68,14 +87,14 @@ void glEnableVertexAttribArray(u32 i) { assert(i < 2); }
 int glGetError(void) { return 0; }
 void *glMapBufferRange(int t, ptrdiff_t off, ptrdiff_t len, unsigned access)
 {
-    assert(active && !mapped && t == GL_ARRAY_BUFFER && !off && len == sizeof(stream));
+    assert(!pending && !active && !mapped && t == GL_ARRAY_BUFFER && !off && len == sizeof(stream));
     assert(access == GL_MAP_WRITE_BIT);
     if (fail_map) return NULL;
     mapped = true;
     return stream;
 }
-bool glUnmapBuffer(int t) { assert(t == GL_ARRAY_BUFFER && mapped); mapped = false; return true; }
-void glClear(u32 mask) { assert(active && mask == GL_COLOR_BUFFER_BIT); }
+bool glUnmapBuffer(int t) { assert(!active && t == GL_ARRAY_BUFFER && mapped); mapped = false; return true; }
+void glClear(u32 mask) { assert(active && mask == GL_COLOR_BUFFER_BIT); ++clears; }
 void glDrawArrays(int mode, int first, int count)
 {
     assert(active && !mapped && mode == GL_TRIANGLES && !first && count % 6 == 0);
@@ -93,9 +112,13 @@ void test_gl(void)
     assert((int)stream[0]+2560 == -8 && (int)stream[1]+848 == 8);
     assert(stream[2] == 1 && stream[3] == 192/255.f && stream[4] == 89/255.f);
     assert(buildings_flush() && draws == 1 && tris == 2);
-    for (int i=0; i<513; ++i) assert(road_quad(a,b,1,false));
-    assert(draws == 2 && last_tris == 1024);
+    for (int i=0; i<=MAP_GL_QUADS; ++i) assert(road_quad(a,b,1,false));
+    assert(draws == 2 && last_tris == MAP_GL_QUADS*2);
     assert(buildings_flush() && draws == 3 && tris == 2);
+    assert(clears == 2);
+    assert(road_quad(a,b,1,false) && map_gl_kick() && pending);
+    assert(road_quad(a,b,1,true) && !pending && waits == 1);
+    assert(buildings_flush() && clears == 3);
     fail_map = true;
     assert(!road_quad(a,b,1,false) && !active && !ctx);
     fail_map = false;

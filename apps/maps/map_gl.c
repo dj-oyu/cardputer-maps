@@ -4,21 +4,28 @@
 #include "map_gl.h"
 #include <cz/gl.h>
 #include <cz/gfx.h>
+#include <cz/kernel.h>
 
 enum { WIDTH = 320, HEIGHT = 106, TOP = 34, LIMIT = 6 * MAP_GL_QUADS };
 typedef struct { float x, y, r, g, b; } vertex_t;
 static cz_gl_ctx_t *ctx;
 static vertex_t *mapped;
-static unsigned count;
+static unsigned count, expected;
+static cz_gl_fence_t fence;
+static bool retained;
 static float channel[256];
 
 void map_gl_close(void)
 {
     if (!ctx) return;
+    if (fence) {
+        cz_gl_fence_wait(fence, -1);
+        fence = 0;
+    }
+    retained = false;
     if (mapped) {
         cz_gl_bind(ctx);
         glUnmapBuffer(GL_ARRAY_BUFFER);
-        cz_gl_end_frame(ctx, NULL);
     }
     cz_gl_destroy(ctx);
     ctx = NULL;
@@ -36,7 +43,8 @@ bool map_gl_open(void)
         "void main(){gl_FragColor=vec4(rgb,1.);}"
     };
     if (ctx) return true;
-    ctx = cz_gl_create(WIDTH, HEIGHT);
+    ctx = cz_gl_create_cached(WIDTH, HEIGHT);
+    if (!ctx) ctx = cz_gl_create(WIDTH, HEIGHT);
     if (!ctx) return false;
     /* Preserve the same rounding as byte / 255.f. */
     for (unsigned i = 0; i < 256; ++i) channel[i] = i / 255.f;
@@ -73,25 +81,66 @@ fail:
     return false;
 }
 
-bool map_gl_flush(void)
+/* One in-flight stream. While the worker bins the previous chunk the
+ * caller can project records into its private road queue. */
+static bool finish(void)
 {
+    if (!fence) return true;
+    MP_START(t_wait);
+    int rc = cz_gl_fence_wait(fence, -1);
+    fence = 0;
+    if (rc || cz_gl_triangles_last(ctx) != expected || glGetError()) {
+        map_gl_close();
+        return false;
+    }
+    map_profile_submit(t_wait);
+    return true;
+}
+
+static bool submit(bool async)
+{
+    if (!finish()) return false;
     if (!mapped) return true;
     MP_START(t_submit);
     bool ok = glUnmapBuffer(GL_ARRAY_BUFFER);
     mapped = NULL;
-    if (ok) {
-        glClear(GL_COLOR_BUFFER_BIT);
-        glDrawArrays(GL_TRIANGLES, 0, count);
+    if (!ok || cz_gl_begin_frame_wait(ctx, 16)) {
+        map_gl_close();
+        return false;
+    }
+    /* Later chunks load existing tile color. Roads and buildings share
+     * painter order and need a single CPU composite at the layer boundary. */
+    if (!retained) glClear(GL_COLOR_BUFFER_BIT);
+    glDrawArrays(GL_TRIANGLES, 0, count);
+    expected = count / 3;
+    count = 0;
+    retained = true;
+    if (async && (fence = cz_gl_submit(ctx))) {
+        cz_yield();
+        MP_END(t_submit, MP_SUBMIT);
+        return true;
     }
     int tris = cz_gl_end_frame(ctx, NULL);
-    ok = ok && tris == (int)(count/3) && !glGetError();
-    count = 0;
-    const u16 *pixels = ok ? cz_gl_output(ctx) : NULL;
-    if (!pixels) {
+    if (tris != (int)expected || glGetError()) {
         map_gl_close();
         return false;
     }
     map_profile_submit(t_submit);
+    return true;
+}
+
+bool map_gl_kick(void) { return submit(true); }
+
+bool map_gl_flush(void)
+{
+    if (!submit(false)) return false;
+    if (!retained) return true;
+    const u16 *pixels = cz_gl_output(ctx);
+    if (!pixels) {
+        map_gl_close();
+        return false;
+    }
+    retained = false;
     MP_START(t_blit);
     cz_gfx_blit_key(0, TOP, WIDTH, HEIGHT, map_profile_source(pixels), CZ_BLACK);
     MP_END(t_blit, MP_BLIT);
@@ -109,12 +158,12 @@ static float screen_coord(int fixed, int extent)
 
 bool map_gl_quad(const cz_map_pixel_t p[4], u8 r, u8 g, u8 b)
 {
-    if (count == LIMIT && !map_gl_flush()) return false;
+    if (count == LIMIT && !submit(false)) return false;
     if (!mapped) {
-        if (!ctx || cz_gl_begin_frame_wait(ctx, 16)) return false;
+        if (!ctx || !finish()) return false;
+        cz_gl_bind(ctx);
         mapped = glMapBufferRange(GL_ARRAY_BUFFER, 0, LIMIT*sizeof(vertex_t), GL_MAP_WRITE_BIT);
         if (!mapped) {
-            cz_gl_end_frame(ctx, NULL);
             map_gl_close();
             return false;
         }
