@@ -1,4 +1,4 @@
-/* ELF V3D fixed-function reference. Use only classic GL imports.
+/* Classic reference by default. LM_EXTENDED selects the actual Maps shaders.
  * SD reads, validation, readback and logging are outside the draw timing. */
 #include <cz/elfapp.h>
 #include <cz/vfs.h>
@@ -7,6 +7,15 @@
 #include <string.h>
 #include <cz/gl.h>
 #include <cz/gfx.h>
+#ifdef LM_EXTENDED
+#include <cz/v3d.h>
+#define CZ_MAP_SD_TRIAL 1
+/* Only the kernel can request a cached target. */
+#define cz_gl_create_cached(w,h) NULL
+#include "map_gl.c"
+#define LM_LOG "elfgl.txt"
+#else
+#define LM_LOG "v3d.txt"
 #include "view.h"
 static cz_gl_ctx_t *ctx;
 static bool map_gl_open(void) {
@@ -32,6 +41,7 @@ static bool map_gl_flush(void) {
     return true;
 }
 
+#endif
 #define LM_ELF
 #include "landmark_bench.inc"
 
@@ -40,6 +50,6 @@ static void lm_main(void *arg) {
     int rc=trial(true);
     map_gl_close();
     pos+=snprintf(logbuf+pos,sizeof logbuf-pos,"end %d\n",rc);
-    cz_write_file("v3d.txt",logbuf,pos);
+    cz_write_file(LM_LOG,logbuf,pos);
 }
 CZ_ELF_APP("lmtrial", .title="Landmark trial", .main=lm_main, .perms=CZ_PERM_GPU);

@@ -8,12 +8,22 @@
 #include <string.h>
 #ifdef LM_ELF
 #define LM_ROOT ""
+#ifdef LM_EXTENDED
+#define LM_FRAME "p"
+#else
 #define LM_FRAME "v"
+#endif
 #else
 #define LM_ROOT "/sd/lmtrace/"
 #define LM_FRAME "p"
 #endif
-enum { MAXV=2048, MAXLEN=65536, SITES=5, RUNS=6 };
+enum { MAXV=2048, MAXLEN=65536, SITES=5 };
+#ifdef LM_EXTENDED
+/* Keep a software run on old firmware practical. Same heading on both builds. */
+enum { HEADINGS=1, RUNS=4 };
+#else
+enum { HEADINGS=8, RUNS=6 };
+#endif
 static cz_map_pixel_t xy[MAXV];
 static u8 buf[2][MAXLEN] __attribute__((aligned(8)));
 static char logbuf[16384];
@@ -37,7 +47,7 @@ static int draw(const u8 *b,int a,int m,int top) {
         xy[i]=(cz_map_pixel_t){160+((x*c-y*s)/16384+h/6-top/12)/(8*m),
                               87-((x*s+y*c)/16384+h/2-top/4)/(8*m)};
     }
-#ifdef LM_ELF
+#if defined(LM_ELF) && !defined(LM_EXTENDED)
     cz_gl_begin_frame(ctx);
     glClear(GL_COLOR_BUFFER_BIT);
     glBegin(GL_TRIANGLES);
@@ -82,10 +92,16 @@ static int trial(bool capture) {
             map_profile_t profile = {0};
             map_profile = &profile;
 #endif
-            for (int a=0;a<8;a++) {
+            for (int a=0;a<HEADINGS;a++) {
                 u64 start=cz_time_us();
                 int n=draw(buf[i],a,m,top);
                 elapsed+=cz_time_us()-start;
+#ifdef LM_EXTENDED
+                cz_v3d_stats_t st = {0};
+                bool hw = cz_v3d_last_stats(&st);
+                pos+=snprintf(logbuf+pos,sizeof logbuf-pos,"gpu %d %d %d %d %u %u %u %u %u\n",
+                              site,m,i,run,hw,st.tile_count,st.bin_us,st.render_us,st.errstat);
+#endif
                 if (n<=0) {
                     pos+=snprintf(logbuf+pos,sizeof logbuf-pos,"fail %d %d %d %d %u\n",run,i,a,n,cz_gl_triangles_last(ctx));
                     return 4;

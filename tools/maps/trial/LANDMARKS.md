@@ -94,3 +94,40 @@ The repacked 180-building trial grew from 1220608 to 1232896 bytes.
 At 2 m/px the predicted submission count fell from 1988 to 1751 faces.
 At 8 m/px it rose from 1389 to 2113 relative to the coarse convex hull.
 Keep the new policy opt-in while evaluating a distant-view fallback.
+
+## Extended ELF GL comparison
+
+Use the same mkelfapp command with -D LM_EXTENDED to compile the actual
+map_gl.c shaders and mapped VBO path. Upload the binary and model files
+once. Launch it on both kernels under the same GPU grant and clock setting.
+Collect elfgl.txt and p*.raw into separate before and after directories.
+This shorter test uses a fixed 15-degree view, one warm-up and four timed
+draws per variant, alternating order. Run:
+
+```sh
+python compare_elf.py "$LAB/before" "$LAB/after"
+```
+
+The script checks submission counts, backend statistics and output masks.
+V3D ERRSTAT is recorded verbatim. Bits 12-14 are the known idle/cache
+indications described in the CardputerOS V3D driver. Other bits fail
+the comparison. Last-submit counters are sticky within a process.
+The extended ELF firmware comparison is separate from the classic
+eight-heading test. These are single-building times with a keyed blit,
+excluding initial shader preparation, SD and LCD transfers.
+
+Cardputer Zero, V3D target 250 MHz, 4d91b26ee4f6b060 to a03e886ef7deeb22.
+All entries below are median ms per draw at 2 m/px. IoU compares the
+CPU and V3D occupied pixels on the original geometry at this heading.
+
+| Site | Original CPU → V3D | Simplified CPU → V3D | IoU |
+|---|---:|---:|---:|
+| Tokyo Station | 1243.262 → 1.986 | 846.155 → 1.790 | 99.17% |
+| Tokyo Tower | 685.256 → 1.668 | 566.913 → 1.631 | 99.48% |
+| Tokyo Skytree | 1701.144 → 2.005 | 1449.409 → 1.904 | 99.09% |
+| Tokyo Metropolitan Government | 1568.211 → 1.962 | 1143.337 → 1.803 | 99.64% |
+| Senso-ji main hall | 75.823 → 1.523 | 75.816 → 1.523 | 99.55% |
+
+At 4 m/px the smallest IoU was 94.86% for the simplified station.
+All 20 hardware images matched on a second launch. Pixel output differs
+between renderers at boundaries and in colour quantization.
