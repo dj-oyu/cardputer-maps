@@ -275,3 +275,18 @@ non-cacheable DMA memory. In copy mode, staging in cached memory took
 LCD were 18.464/19.071 ms. The six map-area hashes matched the normal
 app draw. This control changes source access locality, not rendering or
 transfer size. It does not change production rendering.
+
+### Shared blit and GL update (2026-12-29)
+
+The map GL path now converts four distinct corners per quad and reuses the
+diagonal. A 1 KiB lookup table preserves the exact byte-to-float division
+used for native colors. No new API is required. The companion OS changes
+stage a single uncached row for NEON keyed blits, defer eligible clears to
+V3D and validate linked attribute locations in one pass.
+
+Using the same six views and LCD protocol on build 33e7902cc3973460,
+steady totals were 16.828 ms direct and 16.995 ms GL (60 views each).
+Composition took 3.555 ms for both and the LCD took 9.571/9.568 ms.
+The GL gap fell from 0.612 to 0.166 ms. All map hashes matched the prior
+captures. The diagnostic copy mode still stages an entire frame, whereas
+the kernel uses a 640-byte row for normal rendering.

@@ -10,6 +10,7 @@ typedef struct { float x, y, r, g, b; } vertex_t;
 static cz_gl_ctx_t *ctx;
 static vertex_t *mapped;
 static unsigned count;
+static float channel[256];
 
 void map_gl_close(void)
 {
@@ -37,6 +38,8 @@ bool map_gl_open(void)
     if (ctx) return true;
     ctx = cz_gl_create(WIDTH, HEIGHT);
     if (!ctx) return false;
+    /* Preserve the same rounding as the native path's byte / 255.f. */
+    for (unsigned i = 0; i < 256; ++i) channel[i] = i / 255.f;
     unsigned program = glCreateProgram();
     for (int i = 0; i < 2; ++i) {
         unsigned shader = glCreateShader(i ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER);
@@ -106,7 +109,6 @@ static float screen_coord(int fixed, int extent)
 
 bool map_gl_quad(const cz_map_pixel_t p[4], u8 r, u8 g, u8 b)
 {
-    static const u8 order[] = {0,1,2,0,2,3};
     if (count == LIMIT && !map_gl_flush()) return false;
     if (!mapped) {
         if (!ctx || cz_gl_begin_frame_wait(ctx, 16)) return false;
@@ -117,12 +119,15 @@ bool map_gl_quad(const cz_map_pixel_t p[4], u8 r, u8 g, u8 b)
             return false;
         }
     }
-    for (int i = 0; i < 6; ++i) {
-        cz_map_pixel_t v = p[order[i]];
-        mapped[count++] = (vertex_t){
-            screen_coord(v.x, WIDTH), screen_coord(v.y, HEIGHT),
-            r/255.f, g/255.f, b/255.f
-        };
-    }
+    /* Quantize each corner once. Both triangles use the same diagonal. */
+    vertex_t *dst = mapped + count;
+    float red = channel[r], green = channel[g], blue = channel[b];
+    dst[0] = (vertex_t){screen_coord(p[0].x, WIDTH), screen_coord(p[0].y, HEIGHT), red, green, blue};
+    dst[1] = (vertex_t){screen_coord(p[1].x, WIDTH), screen_coord(p[1].y, HEIGHT), red, green, blue};
+    dst[2] = (vertex_t){screen_coord(p[2].x, WIDTH), screen_coord(p[2].y, HEIGHT), red, green, blue};
+    dst[3] = dst[0];
+    dst[4] = dst[2];
+    dst[5] = (vertex_t){screen_coord(p[3].x, WIDTH), screen_coord(p[3].y, HEIGHT), red, green, blue};
+    count += 6;
     return true;
 }
