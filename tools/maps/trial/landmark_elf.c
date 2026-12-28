@@ -12,6 +12,17 @@
 #define CZ_MAP_SD_TRIAL 1
 /* Only the kernel can request a cached target. */
 #define cz_gl_create_cached(w,h) NULL
+#ifdef LM_PROFILE
+#include "map_profile.h"
+#undef MP_START
+#undef MP_END
+#undef map_profile_submit
+static unsigned submit_us, blit_us;
+static u16 check[320*106];
+#define MP_START(name) u64 name = cz_time_us()
+#define MP_END(name, field) (blit_us += cz_time_us() - (name))
+#define map_profile_submit(name) (submit_us += cz_time_us() - (name))
+#endif
 #include "map_gl.c"
 #define LM_LOG "elfgl.txt"
 #else

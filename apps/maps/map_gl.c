@@ -13,6 +13,13 @@ static vertex_t *mapped;
 static unsigned count;
 static cz_gl_fence_t fence;
 static bool retained;
+/* Accumulate through kicks and retained batches. Roads usually span the
+ * view. Standalone building layers need only their projected envelope. */
+static cz_rect_t bounds = {WIDTH, TOP + HEIGHT, 0, TOP};
+static void reset_bounds(void)
+{
+    bounds = (cz_rect_t){WIDTH, TOP + HEIGHT, 0, TOP};
+}
 static float channel[256];
 
 void map_gl_close(void)
@@ -23,6 +30,7 @@ void map_gl_close(void)
         fence = 0;
     }
     retained = false;
+    reset_bounds();
     if (mapped) {
         cz_gl_bind(ctx);
         glUnmapBuffer(GL_ARRAY_BUFFER);
@@ -143,19 +151,61 @@ bool map_gl_flush(void)
     }
     retained = false;
     MP_START(t_blit);
-    cz_gfx_blit_key(0, TOP, WIDTH, HEIGHT, map_profile_source(pixels), CZ_BLACK);
+    /* Leave a pixel for raster rounding and align reads to 16 bytes.
+     * Keep the full source stride and preserve the caller's clip. */
+    cz_rect_t crop = {CZ_MAX(0, bounds.x0 - 1) & ~7, CZ_MAX(TOP, bounds.y0 - 1),
+                      CZ_MIN(WIDTH, bounds.x1 + 9) & ~7, CZ_MIN(TOP + HEIGHT, bounds.y1 + 2)};
+    reset_bounds();
+    cz_rect_t saved;
+    bool full = cz_rect_area(&crop) == WIDTH * HEIGHT;
+    if (!full) cz_gfx_get_clip(&saved);
+    if (full || cz_rect_intersect(&crop, &crop, &saved)) {
+        if (!full) cz_gfx_set_clip(&crop);
+        cz_gfx_blit_key(0, TOP, WIDTH, HEIGHT, map_profile_source(pixels), CZ_BLACK);
+        if (!full) cz_gfx_set_clip(&saved);
+    }
     MP_END(t_blit, MP_BLIT);
     return true;
 }
 
-/* VC4 truncates toward zero after viewport scaling. Centre the fixed
- * coordinate first and aim inside its quantization interval, so small
- * reciprocal and multiply errors cannot move a join by 1/16 pixel. */
-static float screen_coord(int fixed, int extent)
+/* VC4 truncates toward zero. Aim 1/4 of a fixed unit inside the
+ * quantization interval to protect subpixel joins from roundoff. */
+#if defined(__aarch64__) && defined(__ARM_NEON)
+#include <arm_neon.h>
+typedef float32x2_t xy_t;
+static inline xy_t screen_xy(cz_map_pixel_t p, bool pixels)
 {
-    int relative = fixed - extent*8;
-    return relative + (relative < 0 ? -0.25f : 0.25f);
+    int32x2_t xy = {p.x, p.y};
+    if (pixels)
+        xy = vshl_n_s32(vsub_s32(xy, (int32x2_t){0, TOP}), 4);
+    xy = vsub_s32(xy, (int32x2_t){WIDTH * 8, HEIGHT * 8});
+    float32x2_t bias = vbsl_f32(vclt_s32(xy, vdup_n_s32(0)),
+                               vdup_n_f32(-0.25f), vdup_n_f32(0.25f));
+    return vadd_f32(vcvt_f32_s32(xy), bias);
 }
+
+/* GL_MAP_WRITE_BIT may return uncached memory. Stream packed vertices
+ * directly, including shared corners, without reading back from the VBO. */
+static inline void emit_vertex(vertex_t *dst, xy_t xy, float r, float g, float b)
+{
+    float32x4_t head = vcombine_f32(xy, (float32x2_t){r, g});
+    __builtin_memcpy(dst, &head, sizeof(head));
+    dst->b = b;
+}
+#else
+typedef struct { float x, y; } xy_t;
+static inline xy_t screen_xy(cz_map_pixel_t p, bool pixels)
+{
+    int x = (pixels ? p.x * 16 : p.x) - WIDTH * 8;
+    int y = (pixels ? (p.y - TOP) * 16 : p.y) - HEIGHT * 8;
+    return (xy_t){x + (x < 0 ? -0.25f : 0.25f), y + (y < 0 ? -0.25f : 0.25f)};
+}
+
+static inline void emit_vertex(vertex_t *dst, xy_t xy, float r, float g, float b)
+{
+    *dst = (vertex_t){xy.x, xy.y, r, g, b};
+}
+#endif
 
 bool map_gl_quad(const cz_map_pixel_t p[4], u8 r, u8 g, u8 b)
 {
@@ -172,12 +222,14 @@ bool map_gl_quad(const cz_map_pixel_t p[4], u8 r, u8 g, u8 b)
     /* Quantize each corner once. Both triangles use the same diagonal. */
     vertex_t *dst = mapped + count;
     float red = channel[r], green = channel[g], blue = channel[b];
-    dst[0] = (vertex_t){screen_coord(p[0].x, WIDTH), screen_coord(p[0].y, HEIGHT), red, green, blue};
-    dst[1] = (vertex_t){screen_coord(p[1].x, WIDTH), screen_coord(p[1].y, HEIGHT), red, green, blue};
-    dst[2] = (vertex_t){screen_coord(p[2].x, WIDTH), screen_coord(p[2].y, HEIGHT), red, green, blue};
-    dst[3] = dst[0];
-    dst[4] = dst[2];
-    dst[5] = (vertex_t){screen_coord(p[3].x, WIDTH), screen_coord(p[3].y, HEIGHT), red, green, blue};
+    xy_t a = screen_xy(p[0], false), c = screen_xy(p[2], false);
+    emit_vertex(dst, a, red, green, blue);
+    emit_vertex(dst + 1, screen_xy(p[1], false), red, green, blue);
+    emit_vertex(dst + 2, c, red, green, blue);
+    emit_vertex(dst + 3, a, red, green, blue);
+    emit_vertex(dst + 4, c, red, green, blue);
+    emit_vertex(dst + 5, screen_xy(p[3], false), red, green, blue);
+    bounds = cz_rect_xywh(0, TOP, WIDTH, HEIGHT);
     count += 6;
     return true;
 }
@@ -195,10 +247,18 @@ bool map_triangle(const cz_map_pixel_t *p, u8 r, u8 g, u8 b) {
         if (!mapped)
             return false;
     }
-    for (int i = 0; i < 3; i++)
-        mapped[count++] =
-            (vertex_t){screen_coord(p[i].x * 16, WIDTH), screen_coord((p[i].y - TOP) * 16, HEIGHT),
-                       channel[r], channel[g], channel[b]};
+    vertex_t *dst = mapped + count;
+    float red = channel[r], green = channel[g], blue = channel[b];
+    emit_vertex(dst, screen_xy(p[0], true), red, green, blue);
+    emit_vertex(dst + 1, screen_xy(p[1], true), red, green, blue);
+    emit_vertex(dst + 2, screen_xy(p[2], true), red, green, blue);
+    for (int i = 0; i < 3; ++i) {
+        bounds.x0 = CZ_MIN(bounds.x0, p[i].x);
+        bounds.y0 = CZ_MIN(bounds.y0, p[i].y);
+        bounds.x1 = CZ_MAX(bounds.x1, p[i].x);
+        bounds.y1 = CZ_MAX(bounds.y1, p[i].y);
+    }
+    count += 3;
     return true;
 }
 

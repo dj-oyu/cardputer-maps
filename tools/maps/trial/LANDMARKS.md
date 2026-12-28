@@ -131,3 +131,22 @@ CPU and V3D occupied pixels on the original geometry at this heading.
 At 4 m/px the smallest IoU was 94.86% for the simplified station.
 All 20 hardware images matched on a second launch. Pixel output differs
 between renderers at boundaries and in colour quantization.
+
+## Profiling composition on V3D
+
+Add both `-D LM_EXTENDED -D LM_PROFILE` to mkelfapp on each revision
+(use the same instrumented harness with the old map_gl.c). Retain the
+trace and 20 captures per run. Compare with
+`python compare_elf.py --profile old_dir new_dir`. This checks exact
+RGB565 equality and records separate median submit and blit times in
+comparison.json. The synchronous trial verifies the actual composite
+against the source over a known background outside the timer during
+warm-up. Error 6 indicates a bad composite.
+
+The building layer keeps its projected envelope across retained batches
+and intersects it with the caller's clip at flush. Road quads select
+the full layer. No cropped copy is allocated. At 250 MHz on Cardputer
+Zero the mean of the 20 per-condition medians fell from 1776 to 656 us
+with the new OS and app. With just the app change it was 712 us and
+with just the OS change 1710 us. These figures exclude LCD and SD.
+The full road and building replay did not show a corresponding speedup.

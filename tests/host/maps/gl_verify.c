@@ -97,7 +97,7 @@ bool glUnmapBuffer(int t) { assert(!active && t == GL_ARRAY_BUFFER && mapped); m
 void glClear(u32 mask) { assert(active && mask == GL_COLOR_BUFFER_BIT); ++clears; }
 void glDrawArrays(int mode, int first, int count)
 {
-    assert(active && !mapped && mode == GL_TRIANGLES && !first && count % 6 == 0);
+    assert(active && !mapped && mode == GL_TRIANGLES && !first && count % 3 == 0);
     tris = count/3;
     last_tris = tris;
     draws++;

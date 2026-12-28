@@ -93,9 +93,23 @@ static int trial(bool capture) {
             map_profile = &profile;
 #endif
             for (int a=0;a<HEADINGS;a++) {
+#ifdef LM_PROFILE
+                submit_us = blit_us = 0;
+                if (run == -1) cz_gfx_fill_rect(0,34,320,106,0x1234);
+#endif
                 u64 start=cz_time_us();
                 int n=draw(buf[i],a,m,top);
                 elapsed+=cz_time_us()-start;
+#ifdef LM_PROFILE
+                pos+=snprintf(logbuf+pos,sizeof logbuf-pos,"phase %d %d %d %d %u %u\n",
+                              site,m,i,run,submit_us,blit_us);
+                if (run == -1) {
+                    const u16 *src = cz_gl_output(ctx);
+                    cz_gfx_read(0,34,320,106,check);
+                    for (unsigned k=0;k<320*106;k++)
+                        if (check[k] != (src[k] ? src[k] : 0x1234)) return 6;
+                }
+#endif
 #ifdef LM_EXTENDED
                 cz_v3d_stats_t st = {0};
                 bool hw = cz_v3d_last_stats(&st);
