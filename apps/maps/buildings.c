@@ -1,5 +1,6 @@
 /* Private PLATEAU renderer. Drain the shared NV buffer before each yield. */
 #include "buildings.h"
+#include "map_gl.h"
 #include <math.h>
 #include <cz/board.h>
 #include <cz/gfx.h>
@@ -11,10 +12,22 @@ static u16 *pixels;
 static cz_v3d_nv_vertex_t *vertices;
 static u32 count, capacity;
 
+static bool use_gl;
+
+bool buildings_using_gl(void) { return use_gl; }
+
+void buildings_select_gl(bool enable)
+{
+    if (enable != use_gl) buildings_close();
+    use_gl = enable;
+}
+
 bool buildings_begin(void)
 {
     count = 0;
-    if (cz_platform() != CZ_PLATFORM_HW || cz_v3d_init() < 0) return false;
+    if (cz_platform() != CZ_PLATFORM_HW) return false;
+    if (use_gl) return map_gl_open();
+    if (cz_v3d_init() < 0) return false;
     vertices = cz_v3d_vertex_buffer(&capacity);
     if (!vertices || capacity < 6) return false;
     if (!pixels) pixels = cz_dma_alloc(WIDTH * HEIGHT * sizeof(*pixels), 64);
@@ -23,6 +36,7 @@ bool buildings_begin(void)
 
 void buildings_close(void)
 {
+    if (use_gl) map_gl_close();
     if (pixels) cz_dma_free(pixels);
     pixels = NULL;
     vertices = NULL;
@@ -31,6 +45,7 @@ void buildings_close(void)
 
 bool buildings_flush(void)
 {
+    if (use_gl) return map_gl_flush();
     if (!count) return true;
     cz_v3d_frame_t frame = {
         .verts = vertices, .count = count, .mode = CZ_V3D_PRIM_TRIANGLES,
@@ -46,10 +61,13 @@ bool buildings_flush(void)
 static bool quad_fixed(const cz_map_pixel_t p[4], u8 r, u8 g, u8 b)
 {
     static const u8 corners[] = {0,1,2,0,2,3};
-    if (!vertices || !pixels || capacity < 6) return false;
     for (unsigned i=0; i<4; ++i)
-        if (p[i].x < -32768 || p[i].x > 32767 || p[i].y < -32768 || p[i].y > 32767)
+        if (p[i].x < -32768 || p[i].x > 32767 || p[i].y < -32768 || p[i].y > 32767) {
+            if (use_gl) map_gl_close();
             return false;
+        }
+    if (use_gl) return map_gl_quad(p, r, g, b);
+    if (!vertices || !pixels || capacity < 6) return false;
     if (capacity - count < 6 && !buildings_flush()) return false;
     for (unsigned i = 0; i < 6; ++i) {
         cz_map_pixel_t v = p[corners[i]];

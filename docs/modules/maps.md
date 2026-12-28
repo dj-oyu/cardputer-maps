@@ -1,13 +1,17 @@
 # Maps
 
 Launch with `app maps`. See [controls](../USAGE.md#maps). The receiver is always
-simulated. The CPU draws the base map. On hardware Maps submits PLATEAU faces directly to V3D.
-Each quad becomes two screen-space triangles in the shared NV vertex buffer.
+simulated. The CPU draws the base map. On hardware, the road and PLATEAU GPU layers default to OpenGL.
+A mapped stream VBO holds up to 3,072 vertices with interleaved XY and RGB.
+A linked GLSL vertex shader transforms screen coordinates and the fragment
+shader writes the interpolated colour. Positions are centred and biased
+outwards by a quarter of one 12.4 unit so truncation in the VC4 viewport
+conversion preserves the intended subpixel coordinate. Key 5 selects the
+direct V3D reference, which packs each quad into six NV vertices.
 Batches flush before yielding or running out of space. A 320x106 RGB565
-surface uses black as a transparency key. The V3D
-path uses opaque roofs and painter order. CPU mode uses translucent roofs
+surface uses black as a transparency key. Both GPU paths use opaque roofs and painter order. CPU mode uses translucent roofs
 and outlines. Submission failure redraws the whole layer on the CPU.
-The hardware path still needs visual and timing checks. There is no UART, radio, internet access or
+There is no UART, radio, internet access or
 real location logging in the app.
 
 ## Planning a walk
@@ -170,5 +174,40 @@ CZ_MAPS_TEST_IMAGE=build/maps/local.img python3 tests/integration/run_all.py \
 The local image test is opt-in. It exercises rotation, the overlay,
 place selection, saved places and route simulation. Set CZ_MAPS_JAPAN=1
 with a freshly prepared Japan image to include Sapporo route planning. The ordinary UI test uses synthetic data for signal loss,
-recovery, zoom, pan and pin placement. Hardware, GNSS input and GPU timings
-remain untested.
+recovery, zoom, pan and pin placement. Physical GNSS input and Sapporo GPU timings remain untested.
+
+## Rendering benchmark
+
+Use the CardputerOS kernel headers, including cz/gl.h with mapped VBOs
+and programmable stages. The standalone subset here is for compilation.
+Build the kernel with -D CZ_MAP_BENCH -D CZ_V3D_STALL_BENCH -D CZ_CLOCK_BENCH.
+Leave Maps closed. Use czterm.py put to copy local tokyo.bin to
+/tmp/m-road.bin and plateau.bin to /tmp/m-city.bin. Run benchclock 250,
+qclocklog start, then mapbench native or mapbench gl. Inspect qclocklog
+dump and restore benchclock dynamic. Each run writes six RGB565 images
+to /tmp/map0.565 through /tmp/map5.565. The render counters are summed
+in VC4 event order 14–29. No map files are distributed here.
+
+At 250 MHz the original direct build averaged 39.631 ms. The dual-backend
+build ran GL, direct, direct, GL. Each run draws six sweeps of three
+Tokyo route positions (first, quarter, halfway by point index), paired
+with and without PLATEAU at 4, 3 and 2 metres per pixel and headings
+0, 27 and 54 degrees. Excluding sweep zero gives 60 views per renderer.
+The time covers the city layer including CPU features, labels, GPU draws
+and keyed composition. It excludes file loading, navigation widgets, LCD
+transfer and image checks.
+
+|Mean per view|Direct V3D|OpenGL|
+|---|---:|---:|
+|Streets without PLATEAU|31.344 ms|31.830 ms|
+|Streets with PLATEAU|47.959 ms|48.624 ms|
+|Combined|39.651 ms|40.227 ms|
+|Fragment QPU cycles|455,261|567,474|
+|Valid instruction cycles|148,920|313,117|
+|Scoreboard wait cycles|140,149|125,896|
+|Instruction cache misses|28.0|120.9|
+|L2 misses|14.0|51.3|
+
+All six 320 × 106 GL outputs matched the original direct renderer byte
+for byte. This is a comparison of two GPU layers in the Tokyo preview,
+not an end-to-end frame rate. Search, projection and routing are unchanged.

@@ -8,11 +8,14 @@ E and N are metres from the map origin. The default view is north up.
 For Tokyo Station, follow the [local setup](modules/maps.md#private-tokyo-test-image).
 The private SD image uses OpenStreetMap streets with a simulated walk towards
 Kokyo Gaien. Press **3** to cycle through approximate PLATEAU building boxes
-when loaded. The sequence is Tokyo V3D, Tokyo CPU, then off.
+when loaded. The sequence is GPU (Tokyo GL or Tokyo V3D), Tokyo CPU, then off.
 QEMU and devices without V3D skip the first mode. **Q** in Tokyo or Sapporo
 cycles city geometry and visibility checks through NEON, QPU and CPU.
 The small NEON or QPU label indicates acceleration. **3** controls building
-drawing independently. **4** toggles V3D road triangles in either city.
+drawing independently. **4** toggles GPU road triangles in either city.
+**5** selects OpenGL (default) or direct V3D for both GPU layers.
+Switching the renderer does not enable hidden layers. In Tokyo, G or V
+indicates GPU roads. Sapporo shows GL or V3D.
 Road drawing starts on CPU. QEMU keeps road drawing on CPU and falls back
 to CPU when QPU is selected.
 

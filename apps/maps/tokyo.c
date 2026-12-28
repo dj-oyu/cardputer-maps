@@ -34,10 +34,25 @@ static unsigned queued;
 
 bool cz_map_gpu_roads(void) { return gpu_roads; }
 
+bool cz_map_gl(void) { return buildings_using_gl(); }
+
+void cz_map_toggle_backend(void)
+{
+    bool previous = cz_map_gl();
+    buildings_select_gl(!previous);
+    if (!buildings_begin()) {
+        buildings_select_gl(previous);
+        cz_ui_toast("Renderer unavailable", 1000);
+        return;
+    }
+    failed_v3d = false;
+    cz_ui_toast(cz_map_gl() ? "GPU: OpenGL" : "GPU: Direct V3D", 1000);
+}
+
 void cz_map_toggle_roads(void)
 {
     gpu_roads=!gpu_roads && buildings_begin();
-    cz_ui_toast(gpu_roads ? "Roads: V3D" : "Roads: CPU",1000);
+    cz_ui_toast(gpu_roads ? (cz_map_gl() ? "Roads: GL" : "Roads: V3D") : "Roads: CPU",1000);
 }
 
 static void cpu_road(road_t s)
@@ -88,6 +103,7 @@ static bool load(layer_t *layer, const char *path, bool buildings)
 
 bool cz_map_open_city(void)
 {
+    buildings_select_gl(true);
     tiled = cz_map_tiles_open();
     if (tiled && !load(&streets, "/sd/maps/trip.bin", false)) {
         cz_map_tiles_close();
@@ -341,3 +357,67 @@ void cz_map_city(bool buildings, bool cpu_only)
     for (unsigned i = 1; i < CZ_ARRAY_SIZE(labels); ++i)
         if (labels[i][0]) visit(labels[i]);
 }
+
+#if defined(CZ_MAP_BENCH) && defined(CZ_V3D_STALL_BENCH)
+#include <cz/tty.h>
+#include <cz/v3d_stall.h>
+static int mapbench(cz_tty_t *tty,int argc,char **argv)
+{
+    static bool busy;
+    if (busy || streets.data || argc!=2) return 1;
+    bool gl=!strcmp(argv[1],"gl");
+    if (!gl && strcmp(argv[1],"native")) return 1;
+    buildings_select_gl(gl);
+    busy=true;
+    int rc=1;
+    cz_v3d_stall_t *stats=cz_malloc(128*sizeof(*stats));
+    u16 *pix=cz_calloc(320*170,2);
+    if (!pix || !stats || !load(&streets,"/tmp/m-road.bin",false) ||
+        !load(&skyline,"/tmp/m-city.bin",true)) goto done;
+    cz_gfx_ctx_t ctx;
+    cz_gfx_ctx_init(&ctx,pix,320,170,1,NULL,NULL);
+    cz_gfx_ctx_t *old=cz_gfx_ctx_bind(NULL,&ctx);
+    cz_rect_t clip={0,34,320,140};
+    cz_gfx_set_clip(&clip);
+    gpu_roads=true;
+    rc=0;
+    for (int j=0;j<6 && !rc;j++) for (int i=0;i<6;i++) {
+        int k=i/2;
+        unsigned index=k*(cz_map_route_count-1)/4;
+        cz_map_camera(cz_map_route[index],4-k,k*27);
+        cz_v3d_stall_begin(stats,128,NULL);
+        u64 start=cz_time_us();
+        cz_map_city(i&1,false);
+        unsigned us=cz_time_us()-start;
+        int n=cz_v3d_stall_end();
+        if(n<=0 || !gpu_roads || ((i&1) && !used_v3d)) {
+            cz_tty_printf(tty,"map error i=%d submits=%d roads=%d buildings=%d\n",i,n,gpu_roads,used_v3d);
+            rc=2;break;
+        }
+        u16 *out=pix+34*320;
+        unsigned hash=2166136261u;
+        for(int x=0;x<320*106;x++) hash=(hash^out[x])*16777619u;
+        cz_tty_printf(tty,"map j=%d i=%d us=%u n=%d hash=%08x counts=",j,i,us,n,hash);
+        for(int e=0;e<16;e++) {
+            unsigned sum=0;
+            for(int q=0;q<n;q++) sum+=stats[q].render[e];
+            cz_tty_printf(tty,"%s%u",e?",":"",sum);
+        }
+        cz_tty_printf(tty,"\n");
+        if(!j) {
+            char path[]="/tmp/map0.565";
+            path[8]='0'+i;
+            if(cz_write_file(path,out,320*106*2)){rc=3;break;}
+        }
+        cz_yield();
+    }
+    cz_gfx_ctx_bind(NULL,old);
+done:
+    cz_map_close_city();
+    if (pix) cz_free(pix);
+    if (stats) cz_free(stats);
+    busy=false;
+    return rc;
+}
+CZ_SHELL_CMD(mapbench,"mapbench native|gl",mapbench);
+#endif

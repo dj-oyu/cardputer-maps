@@ -238,7 +238,7 @@ void cz_map_region_draw(const cz_map_nav_t *nav)
     cz_gfx_fill_rect(0,CZ_UI_APP_Y,320,34-CZ_UI_APP_Y,INK);
     cz_gfx_text(6,15,names[area],&cz_font_8x16,MINT,INK);
     if (cz_map_sapporo()) cz_gfx_text(82,19,cz_map_projection(false),&cz_font_6x8,MINT,INK);
-    if (cz_map_sapporo() && cz_map_gpu_roads()) cz_gfx_text(115,19,"V3D",&cz_font_6x8,MINT,INK);
+    if (cz_map_sapporo() && cz_map_gpu_roads()) cz_gfx_text(115,19,cz_map_gl() ? "GL" : "V3D",&cz_font_6x8,MINT,INK);
     if (area==MAP_JAPAN) cz_gfx_text(65,19,"N 39 deg right",&cz_font_6x8,CZ_WHITE,INK);
     snprintf(buf,sizeof buf,"SIM %s %02u:%02u",!cz_map_tokyo() ? "DEMO" :
              cz_map_live(nav) ? "Tokyo" : "Lost",nav->second/60,nav->second%60);
@@ -269,6 +269,7 @@ void cz_map_region_key(int key, int backend)
     if (area<0) return;
     camera_t *v=&cameras[area];
     if (cz_map_sapporo()) {
+        if (key==CZ_KEY_5) { cz_map_toggle_backend(); return; }
         if (key==CZ_KEY_4) { cz_map_toggle_roads(); return; }
         if (key==CZ_KEY_Q) {
             cz_map_projection(true);

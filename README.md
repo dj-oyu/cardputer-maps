@@ -30,12 +30,13 @@ that tree with its normal strict kernel build. Use the OS headers there.
 The subset of MIT-licensed headers here supports independent compilation
 and host tests. No OS binary or firmware is included.
 
-Press **3** to compare direct V3D building rendering with CPU drawing,
-then hide the buildings. Use **4** to toggle road triangles separately. QEMU skips V3D. Press **Q** to cycle city geometry through NEON, QPU and CPU.
+Press **3** to cycle buildings through GPU, CPU and hidden, **4** to toggle
+road triangles and **5** to switch between OpenGL (default GPU renderer)
+and direct V3D. Roads start on CPU. QEMU skips GPU rendering. Press **Q** to cycle city geometry through NEON, QPU and CPU.
 Multi-worker projection and search require the matching CardputerOS VC
 driver. Search defaults to NEON and geometry defaults to CPU. The QEMU
 integration script belongs in the OS tests/integration directory.
-No hardware timings have been established.
+See [Tokyo hardware measurements](docs/modules/maps.md#rendering-benchmark).
 
 ## Prepare local data
 

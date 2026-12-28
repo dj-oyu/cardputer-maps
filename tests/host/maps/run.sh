@@ -11,6 +11,6 @@ ${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined \
     -Iinclude -Idrivers/vc tests/host/maps/qpu_verify.c apps/maps/view.c -lm -o build/maps-host/qpu_verify
 build/maps-host/qpu_verify ${CZ_MAPS_BOXES:+"$CZ_MAPS_BOXES"} ${CZ_MAPS_STREETS:+"$CZ_MAPS_STREETS"} ${CZ_MAPS_NORTH:+"$CZ_MAPS_NORTH"}
 ${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined \
-    -Iinclude -Iapps/maps tests/host/maps/buildings_verify.c apps/maps/buildings.c -lm \
+    -Iinclude -Iapps/maps tests/host/maps/buildings_verify.c tests/host/maps/gl_verify.c apps/maps/buildings.c apps/maps/map_gl.c -lm \
     -o build/maps-host/buildings_verify
 build/maps-host/buildings_verify

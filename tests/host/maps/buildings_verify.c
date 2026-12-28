@@ -6,6 +6,9 @@
 #include <assert.h>
 #include <stdio.h>
 
+void test_gl(void);
+const u16 *test_gl_pixels(void);
+
 static cz_platform_t platform = CZ_PLATFORM_EMU;
 static cz_v3d_nv_vertex_t vb[13];
 static u16 image[320*106];
@@ -31,7 +34,7 @@ int cz_v3d_submit_frame(cz_v3d_frame_t *f, cz_v3d_stats_t *stats)
 }
 void cz_gfx_blit_key(int x, int y, int w, int h, const u16 *src, u16 key)
 {
-    assert(!x && y == 34 && w == 320 && h == 106 && src == image && !key);
+    assert(!x && y == 34 && w == 320 && h == 106 && src == (buildings_using_gl() ? test_gl_pixels() : image) && !key);
     ++blits;
 }
 int main(void)
@@ -59,4 +62,5 @@ int main(void)
     buildings_close();
     assert(frees == 1);
     puts("Maps V3D batch checks passed");
+    test_gl();
 }
