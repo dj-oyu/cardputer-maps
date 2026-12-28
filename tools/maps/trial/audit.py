@@ -56,15 +56,20 @@ def audit(path):
     check(len(data)>256*1024 and not len(data)%4096, "payload size")
     stats = Counter()
     buildings = [set() for _ in range(4)]
-    end, previous = 0, ()
+    spans = {}
+    previous = ()
     for e, b in zip(entries,bounds):
         block_e,block_n,layer,lod,leaf,r,ordinal,reserved,part,total,start,size,digest = e
         check(layer in (1,2,7) and (lod==255 if layer==2 else 0<=lod<=3), "layer")
         check(not r and not part and not reserved and ordinal<total, "key")
         check(e[:7]>previous, "order")
         previous = e[:7]
-        check(start>=end and start%8==0 and 8<size<=32768, "span")
+        check(start%8==0 and 8<size<=32768, "span")
         end = start+size
+        span = start, end
+        if span in spans:
+            check(layer == 7 and spans[span] == (layer,b), "invalid alias")
+        spans[span] = layer,b
         payload = data[start:end]
         check(end<=len(data) and zlib.crc32(payload)==digest, "CRC32")
         count = records(payload,layer,b[2])
@@ -73,6 +78,10 @@ def audit(path):
             check(uid not in buildings[lod], "duplicate building")
             buildings[lod].add(uid)
         stats[layer,lod] += count
+    prev_end = 0
+    for start, end in sorted(spans):
+        check(start >= prev_end, "overlapping payloads")
+        prev_end = end
     check(all(len(buildings[0]) in (4,180) and buildings[lod]==buildings[0] and stats[1,lod]>0 for lod in range(4)), "lod coverage")
     print("entries",len(entries),"max bytes",max(e[-2] for e in entries))
     print("records by layer and LOD",dict(sorted(stats.items())))

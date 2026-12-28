@@ -109,3 +109,59 @@ Hardware 4026b8b2900141bd: 105 candidates, 83 intersecting, 83 submitted,
 per view over three passes with no transfer errors. The previous 4-model pack
 took 8.808 ms. The final 16 station zoom/rotation views averaged 6.148 ms
 of preparation vs 0.997 ms previously. The page cache is still 256 KiB.
+
+## Paired station storage test
+
+Repack an existing 180-building station snapshot locally. The logical index
+order stays fixed. Equal B3D2 records share physical bytes. Near and far
+levels occupy separate runs, ordered spatially within each sharing group.
+The audit accepts identical building spans and rejects partial overlaps.
+The paired manifest compares both packs record by record before building.
+
+```sh
+PACK="$LAB/packed/sd"
+python3 -B tools/maps/trial/repack.py "$DEST" "$PACK"
+python3 -B tools/maps/trial/audit.py "$PACK"
+python3 -B tools/maps/trial/check_view.py "$PACK"
+python3 -B tools/maps/trial/manifest.py "$PACK" --paired "$DEST" > "$LAB/packed/tokyo_manifest.h"
+```
+
+Transfer PACK to /sd/tokpack/ via czterm. Keep DEST at /sd/tokfull/ for
+the baseline. The paired build defaults to the repacked file and retention.
+The cache still has 64 slots of 4 KiB. A one-, two- or three-page read
+earns a recency bonus of three, two or one cache sweeps respectively.
+Pinned pages remain protected. The preference expires as demand advances.
+
+Run `toktrace 6 both fast` with Maps closed, using each of base (original),
+layout (repacked), cache (retention only), both (combined). Repeat with
+mode 9. Mode 6 contains 80 pan views and 16 zoom/turn views. Mode 9 loops
+1/2/4/8 m per pixel north-up 12 times, then switches to 2 m per pixel
+and advances 15 degrees per frame for 48 views at E185 N−48.
+The turn leg inherits the zoom cache and includes the initial switch.
+Save a hash run without fast as bothv.txt etc., then three fast runs as
+botha.txt, bothb.txt and bothc.txt etc., rotating the order. Each trace
+starts with an empty cache. Use separate result directories for the modes.
+
+```sh
+python3 -B tools/maps/trial/view_stats.py "$LAB/packed/6"
+python3 -B tools/maps/trial/view_stats.py "$LAB/packed/9" --station
+```
+
+Build 75f5005a7ac6c45c on Cardputer Zero, V3D target 250 MHz, panel
+62.5 MHz. Each row averages three trials. Wall time includes final drains.
+Preparation is the time until demand pages are ready. Asynchronous I/O
+counts are assigned to the frame where completion was observed.
+
+|configuration|mode 6 wall ms/view|mode 6 KiB|zoom+turn prep ms|zoom prep ms|turn prep ms|
+|---|---:|---:|---:|---:|---:|
+|base|9.795|2284|6.079|5.194|0.263|
+|layout|9.535|1628|4.317|3.331|0.213|
+|cache|9.573|1948|4.757|3.577|0.218|
+|both|9.425|1460|3.654|2.670|0.197|
+
+The combined mode reduced zoom+turn reads from 92 to 59 per 16 views.
+Pan preparation rose from 358 to 378 us and turn draw time was effectively
+flat. Validate mode 6 hashes and triangle counts against toktrace 5 for
+ordinary frames and toktrace 8 for frames with a reuse row. Those two
+reference traces render the same route with the level fixed independently
+of cache state. Mode 9 matched across all four conditions.

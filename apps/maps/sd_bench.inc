@@ -4,22 +4,38 @@ extern bool map_spi_dma_active(void);
 #endif
 typedef struct {
     bool reused;
+    u32 bytes, copied;
     u32 draw, ready, lcd, triangles, hash, overlap, reads, evict, useful, miss;
 } trace_frame_t;
 static int tokyo_bench(cz_tty_t *tty, int argc, char **argv) {
-    bool fast = argc == 3 && !strcmp(argv[2], "fast");
-    if ((!fast && argc != 2) || map_profile_busy || streets.data)
+    bool fast = argc >= 3 && !strcmp(argv[argc-1], "fast");
+    if (fast) --argc;
+    if ((argc != 2 && argc != 3) || map_profile_busy || streets.data)
         return 1;
     unsigned mode = argv[1][0] - '0';
-    if (mode > 8 || argv[1][1])
+    if (mode > 9 || argv[1][1])
         return 1;
+    bool retain = mode >= 4;
+#ifdef MT_BASE
+    bool old_pack = false;
+    if (argc == 3) {
+        if (mode != 6 && mode != 9) return 1;
+        old_pack = !strcmp(argv[2],"base") || !strcmp(argv[2],"cache");
+        retain = !strcmp(argv[2],"cache") || !strcmp(argv[2],"both");
+        if (!old_pack && !retain && strcmp(argv[2],"layout")) return 1;
+    }
+    baseline_pack = old_pack;
+#else
+    if (argc == 3) return 1;
+#endif
+    sd_stream_retain(retain);
     map_profile_busy = true;
     force_detail = mode == 3;
     /* 0..3 retain the original reader. 4 and 5 isolate placement and
      * pipelining. 6 and 7 add resident detail. 8 is its pixel oracle. */
-    bool pipelined = mode == 5 || mode == 6;
+    bool pipelined = mode == 5 || mode == 6 || mode == 9;
     sd_stream_optimize(mode >= 4);
-    adaptive_lod = mode == 6 || mode == 7;
+    adaptive_lod = mode == 6 || mode == 7 || mode == 9;
     reference_lod = mode == 8;
     stream_mode = mode >= 4 ? 2 : force_detail ? 0 : mode;
     enum { FRAMES = 96 };
@@ -50,7 +66,7 @@ static int tokyo_bench(cz_tty_t *tty, int argc, char **argv) {
             spi_start++;
 #endif
         t = cz_time_us();
-        map_profile_draw(true, 100 + i);
+        map_profile_draw(true, (mode == 9 ? 200 : 100) + i);
         v->draw = cz_time_us() - t;
 #ifdef CZ_MAP_DMA_PROBE
         if (i && map_spi_dma_active())
@@ -76,7 +92,10 @@ static int tokyo_bench(cz_tty_t *tty, int argc, char **argv) {
         if (!pipelined)
             cz_display_wait_idle();
         v->lcd = cz_time_us() - l;
+        u32 bytes = st.bytes, copied = st.scatter_bytes;
         sd_stream_stats(&st);
+        v->bytes = st.bytes - bytes;
+        v->copied = st.scatter_bytes - copied;
         v->reads = st.reads - reads;
         v->evict = st.evictions - evict;
         v->useful = st.pref_hits - useful;
@@ -122,6 +141,7 @@ static int tokyo_bench(cz_tty_t *tty, int argc, char **argv) {
         cz_tty_printf(tty, "frame %u %u %u %u %u %u %u %u %u %u %08x\n", j, v->draw, v->ready,
                       v->lcd, v->triangles, v->overlap, v->reads, v->evict, v->useful, v->miss,
                       v->hash);
+        cz_tty_printf(tty, "io %u %u %u %u\n", j, v->bytes, v->copied, v->evict);
     }
     if (rc)
         cz_tty_printf(tty, "fail frame=%u selected=%u\n", i, visible_chunks);
@@ -131,13 +151,17 @@ done:
     cz_free(pix);
     stream_mode = 2;
     sd_stream_optimize(true);
+    sd_stream_retain(true);
+#ifdef MT_BASE
+    baseline_pack = false;
+#endif
     adaptive_lod = true;
     reference_lod = false;
     force_detail = false;
     map_profile_busy = false;
     return rc;
 }
-CZ_SHELL_CMD(toktrace, "toktrace 0|1|2|3|4|5|6|7|8 [fast]", tokyo_bench);
+CZ_SHELL_CMD(toktrace, "toktrace 0|1|2|3|4|5|6|7|8|9 [base|layout|cache|both] [fast]", tokyo_bench);
 static int tokkey(cz_tty_t *tty, int argc, char **argv) {
     if (argc != 2 || !city_file || !map_profile_busy)
         return 1;

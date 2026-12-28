@@ -235,6 +235,19 @@ static void draw(unsigned rate, bool paused)
 void map_profile_draw(bool boxes, unsigned k)
 {
 #ifdef CZ_MAP_SD_TRIAL
+    if (k >= 200) {
+        /* Same station, isolate zoom from rotation in two 48-view legs. */
+        unsigned i = k - 200;
+        nav.center = (cz_map_point_t){185, -48};
+        nav.mpp = i < 48 ? 1 << (i % 4) : 2;
+        nav.follow = false;
+        heading = i >= 48;
+        course = nav.gnss.course_deg = heading ? (int)((i-48)*15 % 360) : 0;
+        buildings = boxes;
+        cpu_only = routing = false;
+        draw(8, true);
+        return;
+    }
     if(k>=100){
         /* Four east/west transects, then zoom and orientation changes. */
         k-=100;

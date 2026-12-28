@@ -15,6 +15,7 @@ typedef struct {
     u64 stamp;
     u32 page;
     bool pinned, speculative;
+    u8 cost; /* bonus in cache sweeps for pages expensive to fetch separately */
 } slot_t;
 
 /* Reordering slot_t frees 8 bytes/slot on AArch64. Spend part of that
@@ -23,7 +24,7 @@ typedef struct {
     u32 offset;
     u16 length, start;
 } span_t;
-static bool optimize = true;
+static bool optimize = true, retain = true;
 
 static struct {
     cz_file_t *file;
@@ -41,6 +42,11 @@ static struct {
     cz_waitq_t wake, done;
     bool busy, cancel, stop, ready, failed;
 } s;
+
+void sd_stream_retain(bool enabled)
+{
+    if (!s.file) retain = enabled;
+}
 
 void sd_stream_optimize(bool enabled)
 {
@@ -68,7 +74,10 @@ static int find_page(u32 page)
 }
 
 /* Choose a consecutive destination to read directly into the cache. Use
- * empty slots first and otherwise minimize the age of the newest victim. */
+ * empty slots first and otherwise minimize the newest victim rank.
+ * Zoom cycles can exceed capacity. A short, isolated read has more setup
+ * cost per page than a long sequential DMA. Give those pages a bounded
+ * recency bonus, never at the expense of a pinned slot or a shorter run. */
 static unsigned destination(u32 first, unsigned *n)
 {
     unsigned best = SLOTS, longest = 0;
@@ -77,7 +86,10 @@ static unsigned destination(u32 first, unsigned *n)
         u64 newest = 0;
         unsigned j = 0;
         while (j < *n && i+j < SLOTS && !s.slot[i+j].pinned) {
-            if (s.slot[i+j].stamp > newest) newest = s.slot[i+j].stamp;
+            const slot_t *slot = &s.slot[i+j];
+            u64 rank = slot->stamp;
+            if (retain && rank) rank += slot->cost * SLOTS;
+            if (rank > newest) newest = rank;
             ++j;
         }
         if (j > longest || (j == longest && newest < oldest)) {
@@ -152,8 +164,9 @@ static bool fill(const plan_t *p, bool hint)
             ++s.stats.errors;
             return false;
         }
+        u8 cost = n < RUN/2 ? RUN/2 - n : 0;
         for (unsigned j = 0; j < n; ++j)
-            s.slot[start+j] = (slot_t){++s.tick, first+j, true, hint};
+            s.slot[start+j] = (slot_t){++s.tick, first+j, true, hint, cost};
         i += n;
         if (i < misses.count) cz_yield();
     }

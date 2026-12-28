@@ -108,7 +108,7 @@ static bool load(layer_t *layer, const char *path, bool buildings)
 bool cz_map_open_city(void)
 {
 #ifdef CZ_MAP_SD_TRIAL
-    if (mount_stream() && load(&streets, MT "trip.bin", false)) {
+    if (mount_stream() && load(&streets, CITY_PATH("trip.bin"), false)) {
         gpu_roads=true;
         return true;
     }

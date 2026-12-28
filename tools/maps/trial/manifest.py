@@ -21,5 +21,22 @@ for name, value in dict(ENTRY_COUNT=count, IDXCRC=crc32(idx), BNDCRC=crc32(bound
                         SDLEN=len(data)).items():
     print(f"#define {name} {value}u")
 
-if len(sys.argv)>2 and sys.argv[2]=='--station':
+if len(sys.argv)==4 and sys.argv[2]=="--paired":
+    old = Path(sys.argv[3])
+    directory = (old/"map.idx").read_bytes()
+    original = (old/"d0000.bin").read_bytes()
+    if (len(directory)!=len(idx) or bounds!=(old/"bounds.bin").read_bytes()
+            or (root/"trip.bin").read_bytes()!=(old/"trip.bin").read_bytes()):
+        raise ValueError("incompatible base pack")
+    for i in range(0,len(idx),32):
+        a, n = struct.unpack_from("<II",idx,i+20)
+        b, = struct.unpack_from("<I",directory,i+20)
+        if (idx[i:i+20]!=directory[i:i+20] or idx[i+24:i+32]!=directory[i+24:i+32]
+                or data[a:a+n]!=original[b:b+n]):
+            raise ValueError(f"changed record {i//32}")
+    print('#define MT "/sd/tokpack/"')
+    print('#define MT_BASE "/sd/tokfull/"')
+    print(f'#define BASE_CRC {crc32(directory)}u')
+    print(f'#define BASE_LEN {len(original)}u')
+elif len(sys.argv)==3 and sys.argv[2]=="--station":
     print('#define MT "/sd/tokfull/"')

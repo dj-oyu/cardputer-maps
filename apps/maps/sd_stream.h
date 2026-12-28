@@ -15,6 +15,8 @@ typedef struct {
 
 /* Configure before opening. Persists across close, defaults to enabled. */
 void sd_stream_optimize(bool enabled);
+/* Bias eviction against short, expensive reads. Same lifetime as optimize. */
+void sd_stream_retain(bool enabled);
 /* Snapshot only. A pending read is not resident. Does not pin or refresh LRU. */
 bool sd_stream_cached(u32 offset, u32 length);
 bool sd_stream_open(cz_file_t *file, u32 bytes, int mode);

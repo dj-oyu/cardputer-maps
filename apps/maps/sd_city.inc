@@ -6,6 +6,12 @@
 #ifndef MT
 #define MT "/sd/toklod/"
 #endif
+#ifdef MT_BASE
+static bool baseline_pack;
+#define CITY_PATH(name) (baseline_pack ? MT_BASE name : MT name)
+#else
+#define CITY_PATH(name) MT name
+#endif
 static cz_file_t *city_file;
 static unsigned stream_mode = 2, prepare_us, visible_chunks, building_triangles, stream_failures,
                 dma_seen;
@@ -53,19 +59,26 @@ static bool mount_stream(void) {
         crc_table[i] = x;
     }
 
+    u32 expected = IDXCRC, bytes = SDLEN;
+#ifdef MT_BASE
+    if (baseline_pack) {
+        expected = BASE_CRC;
+        bytes = BASE_LEN;
+    }
+#endif
     idx = cz_malloc(38 * ENTRY_COUNT);
     if (!idx)
         return false;
     chunk_bounds = idx + 32 * ENTRY_COUNT;
-    if (!read_exact_file(MT "map.idx", idx, 32 * ENTRY_COUNT) ||
-        crc(idx, 32 * ENTRY_COUNT) != IDXCRC ||
-        !read_exact_file(MT "bounds.bin", chunk_bounds, 6 * ENTRY_COUNT) ||
+    if (!read_exact_file(CITY_PATH("map.idx"), idx, 32 * ENTRY_COUNT) ||
+        crc(idx, 32 * ENTRY_COUNT) != expected ||
+        !read_exact_file(CITY_PATH("bounds.bin"), chunk_bounds, 6 * ENTRY_COUNT) ||
         crc(chunk_bounds, 6 * ENTRY_COUNT) != BNDCRC)
         goto bad;
     cz_file_t *f;
-    if (cz_open(MT "d0000.bin", CZ_O_RDONLY, &f) < 0)
+    if (cz_open(CITY_PATH("d0000.bin"), CZ_O_RDONLY, &f) < 0)
         goto bad;
-    if (cz_fsize(f) != SDLEN || !sd_stream_open(f, SDLEN, stream_mode)) {
+    if (cz_fsize(f) != bytes || !sd_stream_open(f, bytes, stream_mode)) {
         cz_close(f);
         goto bad;
     }
