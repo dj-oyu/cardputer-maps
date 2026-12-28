@@ -290,3 +290,26 @@ Composition took 3.555 ms for both and the LCD took 9.571/9.568 ms.
 The GL gap fell from 0.612 to 0.166 ms. All map hashes matched the prior
 captures. The diagnostic copy mode still stages an entire frame, whereas
 the kernel uses a 640-byte row for normal rendering.
+
+### Continuous LCD benchmark
+
+Use the same hardware setup as the LCD stage test. Run the following
+with Maps closed, replacing native with gl for the second renderer.
+
+- `mapbench native serial` waits for the LCD after each frame.
+- `mapbench native stream` starts drawing again as soon as flush returns.
+  ST7789 snapshots changed pixels and can prepare the next transfer in
+  its spare slot. The last transfer is drained before stopping the timer.
+
+Both modes print six warm-up stage records with map hashes, then one
+burst record for 30 timed frames. Divide total by frames for microseconds
+per frame. Draw, flush (including any backpressure), explicit wait and
+final drain are in microseconds. Busy overlaps these intervals. Keep
+runs with 30 flushes, no errors or skips, and equal transfer counts
+between modes. No hashing or console I/O occurs in the timed interval.
+
+At 250 MHz V3D and 62.5 MHz SPI, four bursts per condition averaged
+10.303/10.311 ms per frame (native/GL) on the original asynchronous
+driver and 9.808/9.876 ms on the two-slot driver. Serial controls were
+16.773/16.941 and 16.769/16.938 ms respectively. These are throughput
+figures. Normal navigation remains event-driven.

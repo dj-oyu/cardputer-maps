@@ -411,7 +411,9 @@ static int mapbench(cz_tty_t *tty,int argc,char **argv)
 {
     if (map_profile_busy || streets.data || argc<2 || argc>3) return 1;
     bool lcd = argc==3;
-    bool plain = lcd && !strcmp(argv[2],"plain");
+    bool stream = lcd && !strcmp(argv[2],"stream");
+    bool burst = stream || (lcd && !strcmp(argv[2],"serial"));
+    bool plain = burst || (lcd && !strcmp(argv[2],"plain"));
     bool sample = !lcd || !strcmp(argv[2],"sample");
     bool city = lcd && !strcmp(argv[2],"city");
     bool copy = lcd && !strcmp(argv[2],"copy");
@@ -441,12 +443,20 @@ static int mapbench(cz_tty_t *tty,int argc,char **argv)
     }
     gpu_roads=true;
     rc=0;
+    cz_display_stats_t base = {0};
+    u64 begin = 0;
+    unsigned drawn = 0, queued = 0, waited = 0;
     for (int j=0;j<6 && !rc;j++) for (int i=0;i<6;i++) {
+        if (burst && j==1 && !i) {
+            cz_display_wait_idle();
+            cz_display_get_stats(&base);
+            begin = cz_time_us();
+        }
         int k=still ? 1 : i/2;
         unsigned index=k*(cz_map_route_count-1)/4;
         cz_map_camera(cz_map_route[index],4-k,k*27);
         map_profile_t profile = {.scratch = scratch};
-        if (lcd) cz_display_wait_idle();
+        if (lcd && (!burst || !j)) cz_display_wait_idle();
         if (sample) cz_v3d_stall_begin(stats,128,NULL);
         if (lcd && !plain) map_profile = &profile;
         u64 start=cz_time_us();
@@ -458,6 +468,20 @@ static int mapbench(cz_tty_t *tty,int argc,char **argv)
         if((!plain && n<=0) || !gpu_roads || ((i&1) && !used_v3d)) {
             cz_tty_printf(tty,"map error i=%d submits=%d roads=%d buildings=%d\n",i,n,gpu_roads,used_v3d);
             rc=2;break;
+        }
+        /* The LCD driver snapshots changed pixels before returning.
+         * Keep serial output, hashes and file I/O in the warm-up only. */
+        if (burst && j) {
+            drawn += us;
+            u64 t = cz_time_us();
+            if (cz_display_flush(pix, &clip)) { rc=4; break; }
+            u64 staged = cz_time_us();
+            queued += staged-t;
+            if (!stream) {
+                cz_display_wait_idle();
+                waited += cz_time_us()-staged;
+            }
+            continue;
         }
         if (lcd) {
             cz_display_stats_t a,b;
@@ -500,6 +524,24 @@ static int mapbench(cz_tty_t *tty,int argc,char **argv)
         cz_yield();
     }
     if (lcd) {
+        if (burst) {
+            u64 drain = cz_time_us();
+            cz_display_wait_idle();
+            u64 end = cz_time_us();
+            if (!rc) {
+                cz_display_stats_t b;
+                cz_display_get_stats(&b);
+                unsigned frames = b.flushes-base.flushes;
+                if (frames!=30 || b.errors!=base.errors || b.flushes_skipped!=base.flushes_skipped ||
+                    !cz_display_is_on() || b.dma_chunks==base.dma_chunks) rc=4;
+                cz_tty_printf(tty,"burst frames=%u total=%u draw=%u flush=%u wait=%u drain=%u "
+                    "busy=%u pixels=%u rects=%u chunks=%u errors=%u skipped=%u\n",
+                    frames,(unsigned)(end-begin),drawn,queued,waited,(unsigned)(end-drain),
+                    (unsigned)(b.busy_us-base.busy_us),(unsigned)(b.pixels_sent-base.pixels_sent),
+                    b.rects_sent-base.rects_sent,b.dma_chunks-base.dma_chunks,
+                    b.errors-base.errors,b.flushes_skipped-base.flushes_skipped);
+            }
+        }
         cz_display_flush(cz_gfx_ctx_default()->screen.fb, &clip);
         cz_display_wait_idle();
     }
@@ -512,5 +554,5 @@ done:
     map_profile_busy = false;
     return rc;
 }
-CZ_SHELL_CMD(mapbench,"mapbench native|gl [city|stages|plain|sample|still|copy]",mapbench);
+CZ_SHELL_CMD(mapbench,"mapbench native|gl [city|stages|plain|sample|still|copy|serial|stream]",mapbench);
 #endif

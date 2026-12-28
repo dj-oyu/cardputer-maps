@@ -71,3 +71,4 @@ QEMU reports QPU unavailable.
 With Maps closed and the LCD on, `mapbench native stages` and
 `mapbench gl stages` measure application drawing through display transfer
 completion. See [setup and control runs](modules/maps.md#lcd-stage-timings-2026-12-29).
+Use [serial and stream](modules/maps.md#continuous-lcd-benchmark) to compare LCD overlap across 30 consecutive frames.
