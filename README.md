@@ -4,8 +4,7 @@
 
 A CardputerOS application for exploring offline maps on a 320 × 170 display.
 The simulated receiver walks from Tokyo Station towards Kokyo Gaien while
-you browse another area. Press K for Kanto, B for Hokkaido, S for Sapporo
-Station and Enter to return to the Tokyo fix. J opens Japan and M lists maps.
+you browse another area. Press M to choose a region and Enter on the map to return to the current position.
 
 The optional local preview has eight regional overviews and two detailed
 station areas. Both cities support place search, saved destinations and
@@ -42,6 +41,7 @@ Roads and buildings use GL by default. **3** toggles buildings.
 The local map fills 320 × 158 pixels below the OS title and scale.
 **I/O** zoom from 0.25 to 2,000 m/px, using the offline atlas above 8 m/px.
 Select a search result with **S** and **Enter** to see its name and distance on the right.
+**B** lists bookmarks. Use A to add, D to delete and Enter to jump.
 **W** clears the pin. **Q/E** rotate by 15°, **0** resets
 north up and **U** toggles course up. **Tab** toggles the HUD.
 Press **H** for controls and **H** or **Esc** to close them.
@@ -62,8 +62,9 @@ python3 -B tools/maps/fetch.py --japan
 ```
 
 Follow the [SD layout](docs/modules/maps.md#regional-preview). The
-fictional town works without downloads. Map generation is local only.
-CI compiles the app and tests synthetic fixtures. Map files stay out
+fictional town works without downloads. For nationwide geometry see the
+[Actions conversion and assembly guide](docs/modules/maps-japan.md).
+The workflow retains public artifacts for one day. Map files stay out
 of Git. Software is [MIT](LICENSE). Map data has separate terms.
 
 * © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL
