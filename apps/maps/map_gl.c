@@ -152,9 +152,13 @@ bool map_mesh(const u8 *xyz, const u8 *faces, unsigned count, int east, int nort
     if (!drawing) return false;
     glUniform4f(offset_loc, east - center_x, north - center_y, shift_x, shift_y);
     glVertexAttribPointer(0, 3, GL_SHORT, false, 6, xyz);
+    int last = -1;
     for (unsigned i = 0; i < count; ++i, faces += 8) {
         int v = faces[6];
-        glVertexAttrib4Nub(1, v * 3 / 4, 20 + v * 4 / 5, 36 + v * 5 / 6, 255);
+        if (v != last) {
+            glVertexAttrib4Nub(1, v * 3 / 4, 20 + v * 4 / 5, 36 + v * 5 / 6, 255);
+            last = v;
+        }
         glDrawElements(GL_TRIANGLES, 3, GL_UNSIGNED_SHORT, faces);
     }
     return true;
