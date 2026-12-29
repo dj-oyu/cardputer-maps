@@ -28,14 +28,17 @@ reports. Satellite count and HDOP need fresh GGA reports.
 
 Roads start on GL and 3 toggles the building overlay. The CPU draws the
 base map. On hardware, the road and PLATEAU GPU layers use OpenGL.
-The application converts map coordinates to screen pixels on CPU. One
-GLSL program handles both layers. Its vertex shader applies the top-down
-320 × 106 orthographic matrix, and its fragment shader writes opaque RGB.
-Each road quad uses four floating-point positions with six indices. Each
-streamed building uses an integer position array and the original
-B3D2 face indices. Both use `glVertexAttribPointer`, `glVertexAttrib4Nub`
-and `glDrawElements` with client memory. These calls require an OS with
-client arrays for linked programs in GL layers. Road
+The road shader applies a top-down 320 × 106 orthographic matrix to
+screen-space quads. Each quad has four floating-point positions and six
+indices. The building shader reads the original B3D2 position triples
+as unnormalized GL_SHORT values at a six-byte stride. Maps sets the
+camera per pass and the origin per building. The vertex shader rotates
+and projects the local coordinates, truncating rotation, height and
+zoom separately to match the integer grid. Both programs use the same
+opaque colour fragment shader. Face indices and shades stay in B3D2.
+The application supplies client arrays with `glVertexAttribPointer`,
+`glVertexAttrib4Nub` and `glDrawElements`. Compatible kernel GL layers
+can batch different building origins in one V3D submission. Road
 widths and square caps are expressed in pixels. The kernel GL API handles
 vertex storage, clipping, submission and transparent-black composition
 through `cz_gl_create_layer` and `cz_gl_present_layer`. The city reader

@@ -1,6 +1,7 @@
 /* Include at the end of map_gl.c in a Maps profiling build only.
  * 15 + 45*k degree headings, centred at half the reference height.
  * Data are separate B3D2 chunks. SD, validation and captures are untimed. */
+#include <cz/gfx.h>
 #include <cz/tty.h>
 #include <cz/vfs.h>
 #include <cz/mem.h>
@@ -69,8 +70,8 @@ static int visible_faces(const u8 *b, int t)
 static bool draw(const u8 *b,int a,int m,int top)
 {
     int t=word(b+26);
-    b=project_mesh(b,a,m,top);
-    if (!map_mesh(xy,b,t)) return false;
+    cz_map_view_t view={.mpp=m,.cosine=sine[(a+2)%8],.sine=sine[a]};
+    if (!map_gl_terrain(&view,top) || !map_mesh(b+28,b+28+6*word(b+24),t,0,0)) return false;
     return map_gl_flush();
 }
 
@@ -111,7 +112,7 @@ static int trial(bool capture) {
                 bool ok=draw(buf[i],a,m,top);
                 elapsed+=cz_time_us()-start;
                 if (run==-1)
-                    reference[i][a]=visible_faces(buf[i]+28+6*word(buf[i]+24),word(buf[i]+26));
+                    reference[i][a]=visible_faces(project_mesh(buf[i],a,m,top),word(buf[i]+26));
                 int n=ok ? reference[i][a] : -1;
 #ifdef LM_PROFILE
                 pos+=snprintf(logbuf+pos,sizeof logbuf-pos,"phase %d %d %d %d %u %u\n",

@@ -300,6 +300,8 @@ static bool draw_stream(bool city) {
     for (int pass = 1; pass <= 8; pass++) {
         if (pass == 5 && !buildings_begin())
             return false;
+        if (pass == 7 && building_count && !map_gl_terrain(&cz_map_view, 0))
+            return false;
         if (pass == 8) {
             if (!buildings_flush())
                 return false;
@@ -355,14 +357,15 @@ static bool draw_stream(bool city) {
                     unsigned nv = r16(a + 16), nt = r16(a + 18);
                     if (nv > 2048)
                         return false;
-                    a += 20;
-                    for (unsigned j = 0; j < nv; j++, a += 6)
-                        p[j] =
-                            project_point(vx + (i16)r16(a), vy + (i16)r16(a + 2), (i16)r16(a + 4));
-                    if (!map_mesh(p, a, nt))
+                    const u8 *xyz = a + 20;
+                    a = xyz + 6 * nv;
+                    if (!map_mesh(xyz, a, nt, vx, vy))
                         return false;
 #if defined(CZ_MAP_BENCH) && defined(CZ_V3D_STALL_BENCH)
                     /* Legacy visible triangle statistics only. */
+                    for (unsigned j = 0; j < nv; j++, xyz += 6)
+                        p[j] = project_point(vx + (i16)r16(xyz), vy + (i16)r16(xyz + 2),
+                                             (i16)r16(xyz + 4));
                     for (unsigned j = 0; j < nt; j++) {
                         const u8 *f = a + 8 * j;
                         cz_map_pixel_t t[3] = {p[r16(f)], p[r16(f + 2)], p[r16(f + 4)]};

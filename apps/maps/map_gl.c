@@ -1,5 +1,5 @@
-/* Map coordinates are screen pixels, with north up in the default view.
- * The graphics implementation owns vertex storage and compositing. */
+/* Roads use screen pixels. PLATEAU stays in its local coordinate system
+ * until the vertex shader projects it into the same map viewport. */
 #include "map_profile.h"
 #include "map_gl.h"
 #include <cz/gl.h>
@@ -7,6 +7,9 @@
 enum { WIDTH = 320, HEIGHT = 106, TOP = 34 };
 static cz_gl_ctx_t *ctx;
 static bool drawing;
+static unsigned roads, terrain;
+static int camera_loc, offset_loc;
+static int center_x, center_y, shift_x, shift_y;
 
 void map_gl_close(void)
 {
@@ -29,11 +32,8 @@ static bool attach(unsigned program, int type, const char *src)
     return ok != 0;
 }
 
-static bool map_program(void)
+static unsigned link_program(const char *vs)
 {
-    static const char vs[] =
-        "attribute vec2 pos;attribute vec3 color;uniform mat4 mvp;varying vec3 rgb;"
-        "void main(){gl_Position=mvp*vec4(pos,0.,1.);rgb=color;}";
     static const char fs[] =
         "precision mediump float;varying vec3 rgb;void main(){gl_FragColor=vec4(rgb,1.);}";
     unsigned program = glCreateProgram();
@@ -44,9 +44,34 @@ static bool map_program(void)
     glLinkProgram(program);
     int ok = 0;
     glGetProgramiv(program, GL_LINK_STATUS, &ok);
-    if (!ok) return false;
-    glUseProgram(program);
-    int location = glGetUniformLocation(program, "mvp");
+    return ok ? program : 0;
+}
+
+static bool map_program(void)
+{
+    static const char road_vs[] =
+        "attribute vec2 pos;attribute vec3 color;uniform mat4 mvp;varying vec3 rgb;"
+        "void main(){gl_Position=mvp*vec4(pos,0.,1.);rgb=color;}";
+    /* Truncate rotation, oblique height and zoom separately, just like
+     * the integer map grid. Bias 1/6 slightly up so exact multiples of
+     * six stay on their cell boundary for either sign of a short. */
+    static const char terrain_vs[] =
+        "attribute vec3 pos;attribute vec3 color;"
+        "uniform vec3 camera;uniform vec4 offset;varying vec3 rgb;"
+        "void main(){vec2 p=pos.xy+offset.xy;"
+        "vec2 r=vec2(p.x*camera.x-p.y*camera.y,p.x*camera.y+p.y*camera.x);"
+        "vec2 h=trunc(pos.zz*vec2(.1666667,.5));"
+        "vec2 d=trunc((trunc(r)+h-offset.zw)*camera.z);"
+        "gl_Position=vec4(d*vec2(.00625,.01886792453),0.,1.);rgb=color;}";
+    roads = link_program(road_vs);
+    if (!roads) return false;
+    terrain = link_program(terrain_vs);
+    if (!terrain) return false;
+    camera_loc = glGetUniformLocation(terrain, "camera");
+    offset_loc = glGetUniformLocation(terrain, "offset");
+    if (camera_loc < 0 || offset_loc < 0) return false;
+    glUseProgram(roads);
+    int location = glGetUniformLocation(roads, "mvp");
     if (location < 0) return false;
     /* Top-down screen pixels, same view for roads and PLATEAU faces. */
     const float mvp[16] = {
@@ -76,6 +101,7 @@ static bool begin_layer(void)
     if (drawing) return true;
     if (!map_gl_open()) return false;
     cz_gl_begin_frame(ctx);
+    glUseProgram(roads);
     glClear(GL_COLOR_BUFFER_BIT);
     drawing = true;
     return true;
@@ -106,12 +132,26 @@ bool map_gl_quad(const map_corner_t p[4], u8 r, u8 g, u8 b)
     return true;
 }
 
-/* Each B3D2 face stores three little-endian u16 indices and one shade.
- * The client array stays valid until all faces of this mesh have been read. */
-bool map_mesh(const cz_map_pixel_t *p, const u8 *faces, unsigned count)
+bool map_gl_terrain(const cz_map_view_t *view, int top)
 {
     if (!begin_layer()) return false;
-    glVertexAttribPointer(0, 2, GL_INT, false, sizeof(*p), p);
+    glUseProgram(terrain);
+    glUniform3f(camera_loc, view->cosine / 16384.f, view->sine / 16384.f, 1.f / (8 * view->mpp));
+    center_x = 8 * view->center.east;
+    center_y = 8 * view->center.north;
+    /* A landmark inspection can centre the view at half the model height. */
+    shift_x = top / 12;
+    shift_y = top / 4;
+    return true;
+}
+
+/* Each B3D2 face stores three little-endian u16 indices and one shade.
+ * The client array stays valid until all faces of this mesh have been read. */
+bool map_mesh(const u8 *xyz, const u8 *faces, unsigned count, int east, int north)
+{
+    if (!drawing) return false;
+    glUniform4f(offset_loc, east - center_x, north - center_y, shift_x, shift_y);
+    glVertexAttribPointer(0, 3, GL_SHORT, false, 6, xyz);
     for (unsigned i = 0; i < count; ++i, faces += 8) {
         int v = faces[6];
         glVertexAttrib4Nub(1, v * 3 / 4, 20 + v * 4 / 5, 36 + v * 5 / 6, 255);

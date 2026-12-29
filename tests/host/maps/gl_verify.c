@@ -7,7 +7,8 @@
 struct cz_gl_ctx { int unused; };
 static cz_gl_ctx_t token;
 static bool open, frame, cleared, active, projected, enabled;
-static unsigned attached;
+static unsigned attached, next_program, current_program;
+float camera[3], offset[4];
 int frames, presents, vertices, creates, destroys, links;
 bool fail_create, fail_present, fail_shader, fail_link;
 map_corner_t points[6];
@@ -26,11 +27,11 @@ void cz_gl_destroy(cz_gl_ctx_t *ctx)
 {
     assert(open && ctx == &token);
     active = projected = enabled = open = frame = false;
-    attached = 0;
+    attached = next_program = current_program = 0;
     destroys++;
 }
 
-unsigned glCreateProgram(void) { assert(open); return 3; }
+unsigned glCreateProgram(void) { assert(open && next_program < 2); attached = 0; return 3 + next_program++; }
 unsigned glCreateShader(int type)
 {
     assert(type == GL_VERTEX_SHADER || type == GL_FRAGMENT_SHADER);
@@ -47,27 +48,42 @@ void glGetShaderiv(unsigned id, int pname, int *out)
     assert(pname == GL_COMPILE_STATUS);
     *out = !(fail_shader && id == 2);
 }
-void glAttachShader(unsigned p, unsigned id) { assert(p == 3); attached |= id; }
+void glAttachShader(unsigned p, unsigned id) { assert((p == 3 || p == 4)); attached |= id; }
 void glDeleteShader(unsigned id) { assert(id == 1 || id == 2); }
 void glBindAttribLocation(unsigned p, unsigned i, const char *name)
 {
-    assert(p == 3 && i < 2 && !strcmp(name, i ? "color" : "pos"));
+    assert((p == 3 || p == 4) && i < 2 && !strcmp(name, i ? "color" : "pos"));
 }
-void glLinkProgram(unsigned p) { assert(p == 3 && attached == 3); links++; }
+void glLinkProgram(unsigned p) { assert((p == 3 || p == 4) && attached == 3); links++; }
 void glGetProgramiv(unsigned p, int pname, int *out)
 {
-    assert(p == 3 && pname == GL_LINK_STATUS);
+    assert((p == 3 || p == 4) && pname == GL_LINK_STATUS);
     *out = !fail_link;
 }
-void glUseProgram(unsigned p) { assert(p == 3); active = true; }
+void glUseProgram(unsigned p) { assert((p == 3 || p == 4)); current_program = p; active = true; }
 int glGetUniformLocation(unsigned p, const char *name)
 {
+    if (p == 4) {
+        if (!strcmp(name, "camera")) return 8;
+        assert(!strcmp(name, "offset"));
+        return 9;
+    }
     assert(p == 3 && !strcmp(name, "mvp"));
     return 7;
 }
+void glUniform3f(int loc, float x, float y, float z)
+{
+    assert(frame && current_program == 4 && loc == 8);
+    camera[0] = x; camera[1] = y; camera[2] = z;
+}
+void glUniform4f(int loc, float x, float y, float z, float w)
+{
+    assert(frame && current_program == 4 && loc == 9);
+    offset[0] = x; offset[1] = y; offset[2] = z; offset[3] = w;
+}
 void glUniformMatrix4fv(int loc, int count, int transpose, const float *v)
 {
-    assert(active && loc == 7 && count == 1 && !transpose);
+    assert(active && current_program == 3 && loc == 7 && count == 1 && !transpose);
     const float projection[16] = {
         [0] = 1.f/160, [5] = -1.f/53, [10] = -1, [12] = -1, [13] = 87.f/53, [15] = 1
     };
@@ -106,12 +122,12 @@ static int array_type;
 int pointers, elements, quads, flushes;
 void glVertexAttribPointer(u32 index, int n, int type, bool normalized, int stride, const void *p)
 {
-    assert(frame && enabled && !index && n == 2 && !normalized);
-    assert((type == GL_INT && stride == sizeof(cz_map_pixel_t)) ||
-           (type == GL_FLOAT && stride == sizeof(map_corner_t)));
+    assert(frame && enabled && !index && !normalized);
+    assert((current_program == 4 && type == GL_SHORT && n == 3 && stride == 6) ||
+           (current_program == 3 && type == GL_FLOAT && n == 2 && stride == sizeof(map_corner_t)));
     array_type = type;
     array = p;
-    if (type == GL_INT) pointers++;
+    if (type == GL_SHORT) pointers++;
 }
 void glDrawElements(int mode, int n, int type, const void *indices)
 {
@@ -123,13 +139,14 @@ void glDrawElements(int mode, int n, int type, const void *indices)
         if (vertices < 6) {
             if (array_type == GL_FLOAT) points[vertices] = ((const map_corner_t *)array)[index];
             else {
-                cz_map_pixel_t p = ((const cz_map_pixel_t *)array)[index];
-                points[vertices] = (map_corner_t){p.x,p.y};
+                i16 xyz[3];
+                memcpy(xyz, (const u8 *)array + 6 * index, sizeof(xyz));
+                points[vertices] = (map_corner_t){xyz[0], xyz[1]};
             }
         }
         vertices++;
     }
-    if (array_type == GL_INT) elements++;
+    if (array_type == GL_SHORT) elements++;
     else quads++;
 }
 void glFlush(void) { assert(frame); flushes++; }

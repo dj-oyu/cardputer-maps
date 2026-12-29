@@ -50,6 +50,8 @@ void glLinkProgram(unsigned program);
 void *glMapBufferRange(int target, ptrdiff_t offset, ptrdiff_t length, unsigned access);
 void glShaderSource(unsigned shader, int count, const char *const *src, const int *length);
 void glUniform2f(int location, float x, float y);
+void glUniform3f(int location, float x, float y, float z);
+void glUniform4f(int location, float x, float y, float z, float w);
 bool glUnmapBuffer(int target);
 void glUseProgram(unsigned program);
 void glVertexAttribPointer(u32 index, int size, int type, bool normalized,
@@ -66,6 +68,7 @@ void glBegin(int mode);
 void glColor3ub(u8 r, u8 g, u8 b);
 void glVertex2f(float x, float y);
 void glEnd(void);
+#define GL_SHORT 0x1402
 #define GL_INT 0x1404
 #define GL_UNSIGNED_SHORT 0x1403
 void glFlush(void);
