@@ -99,7 +99,7 @@ bad:
     close_stream();
     return false;
 }
-static int chunk_origin(u8 *q, int a) {
+static int chunk_origin(const u8 *q, int a) {
     int v = 0;
     for (int k = 0; k < 4; k++)
         v |= ((q[10] >> (2 * k + a)) & 1) << k;
@@ -260,7 +260,13 @@ static bool validate_selected(unsigned i) {
 extern bool map_sd_dma_active(void);
 extern bool map_spi_dma_active(void);
 #endif
+/* Missing chunks must not suppress healthy neighbours. Keep the first
+ * index for each damaged cell so we can mark it after GL composition. */
+static unsigned damaged[64], damaged_count;
+static bool view_unavailable;
 static bool prepare_view(bool city) {
+    damaged_count=0;
+    view_unavailable=true;
     u64 t = cz_time_us();
     visible_chunks = building_triangles = dma_seen = triple_seen = lod_reused = 0;
     sd_stream_begin();
@@ -281,9 +287,18 @@ static bool prepare_view(bool city) {
     if (!sd_stream_prepare())
         return false;
     prepare_us = cz_time_us() - t;
-    for (unsigned i = 0; i < pack->entries; i++)
-        if (selected[i] && !validate_selected(i))
-            return false;
+    for (unsigned i = 0; i < pack->entries; i++) {
+        if (!selected[i] || validate_selected(i)) continue;
+        selected[i]=false;
+        stream_failures++;
+        unsigned j=0;
+        for (;j<damaged_count;j++) {
+            const u8 *a=idx+32*i, *b=idx+32*damaged[j];
+            if (!memcmp(a,b,8) && a[10]==b[10]) break;
+        }
+        if (j==damaged_count && j<CZ_ARRAY_SIZE(damaged)) damaged[damaged_count++]=i;
+    }
+    view_unavailable=false;
     return true;
 }
 static cz_map_pixel_t project_point(int x, int y, int h) {

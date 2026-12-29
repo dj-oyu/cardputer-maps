@@ -30,6 +30,14 @@ class TestRegion(unittest.TestCase):
         self.info = pack.Info("bay",1,(-330000000,1510000000),(-500,-400,1000,400),0)
 
     @patch("builtins.print")
+    def test_address(self, _):
+        self.source.write_text(BAY.replace('v="Pier"/>',
+            'v="Pier"/><tag k="addr:full" v="1 Station Road"/>'))
+        region.create(self.source, self.target, self.info)
+        self.assertIn(b"\t1 Station Road\0", (self.target/"places.bin").read_bytes())
+        pack.verify(self.target)
+
+    @patch("builtins.print")
     def test_project(self, _):
         region.create(self.source, self.target, self.info)
         self.assertEqual(pack.verify(self.target).grid, (0,0))

@@ -11,7 +11,7 @@ boundaries, populated places, roads and railroads. Generalization omits
 small islands, minor roads and labels. The national view rotates the
 archipelago clockwise to fit the LCD. Regional views are north-up.
 
-Use M to choose a map, J for Japan, K for Kanto or B for Hokkaido. In an
+Use M to choose a map. In an
 overview press S to inspect Sapporo Station. Press S there again to search
 near the cursor. I/O change scale and the arrows pan. Enter returns to
 the local view in follow mode. Esc restores the local view. The

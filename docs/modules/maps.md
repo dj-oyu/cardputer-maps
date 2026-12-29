@@ -29,7 +29,7 @@ reports. Satellite count and HDOP need fresh GGA reports.
 The local camera continues through eight atlas levels from 16 to 2,000 m/px.
 The renderer converts JPM1 coordinates through the active pack's origin
 and longitude scale. It keeps a single regional file in memory and falls
-back to the national file if the regional file is unavailable. The M/J/K/B
+back to the national file if the regional file is unavailable. The M
 browser retains its own camera. Switching zoom does not change the pack,
 position, destination or bearing. Outside local bounds, zoom stops at
 16 m/px. Panning is bounded to 600 km per axis from the pack origin.
@@ -72,7 +72,7 @@ with a movable start. It leaves the Tokyo receiver and destination intact.
 
 ## Saved places
 
-Y reads up to 24 named coordinates per city from `/sd/maps/tokyo.fav`
+B (or Y) lists up to 24 named coordinates per city from `/sd/maps/tokyo.fav`
 or `/sd/maps/sapporo.fav`. A file starts with TYO1 or SAP1 and holds
 36-byte records (little-endian i16 east and north, 32-byte NUL-terminated
 name). The app validates the file before editing, writes a sibling temporary

@@ -376,13 +376,10 @@ void cz_map_region_key(int key, int backend)
         if (id>=0) cz_map_region_open(id);
         return;
     }
-    if (key==CZ_KEY_J) { cz_map_region_open(MAP_JAPAN); return; }
-    if (key==CZ_KEY_K) { cz_map_region_open(MAP_KANTO); return; }
-    if (key==CZ_KEY_B) { cz_map_region_open(MAP_HOKKAIDO); return; }
     if (area<0) return;
     camera_t *v=&cameras[area];
     if (cz_map_sapporo()) {
-        if (key==CZ_KEY_Y) {
+        if (key==CZ_KEY_B || key==CZ_KEY_Y) {
             cz_map_point_t p=selected ? pin : (cz_map_point_t){v->x,v->y};
             if (cz_map_saved_named(true,selected,p,&pin,pin_name,sizeof pin_name)) {
                 selected=true;

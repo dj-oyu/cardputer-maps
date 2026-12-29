@@ -190,6 +190,11 @@ synthetic example and `python3 -B tools/maps/test_pack.py` to run them.
 
 ## Optional sidecars
 
+For POI1, a tab in the 64-byte keyword field introduces an optional
+UTF-8 address (up to 31 bytes, no embedded whitespace controls).
+Older records with normalized whitespace have no address. The field
+remains NUL-terminated. Rebuild VEC1 when the POI bytes change.
+
 The simulation uses the existing single kind-7 route in `trip.bin`, a
 `<BBH` header with zero parameter and 2–128 points followed by `<hh`
 east/north metre pairs within ±2048. Total Manhattan length must be

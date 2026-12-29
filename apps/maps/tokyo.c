@@ -261,6 +261,35 @@ void cz_map_remote_city(u8 *data, size_t size)
     }
 }
 
+static void no_data(int x,int y)
+{
+    cz_gfx_text(x-21,y-4,"No Data",&cz_font_6x8,CZ_RGB(95,99,101),CZ_RGB(225,225,219));
+}
+
+static void mark_unavailable(void)
+{
+    const cz_map_grid_t *g=&pack->grid;
+    cz_map_point_t c=cz_map_view.center,d=cz_map_extent(160,CZ_MAP_HALF_H);
+    if (c.east-d.east<g->west || c.east+d.east>g->east ||
+        c.north-d.north<g->south || c.north+d.north>g->north) {
+        for (int y=43;y<155;y+=34)
+            for (int x=28;x<320;x+=66) {
+                cz_map_point_t p=cz_map_pan(x-160,CZ_MAP_CY-y);
+                cz_map_point_t pad=cz_map_extent(22,5);
+                if (p.east+pad.east<g->west || p.east-pad.east>g->east ||
+                    p.north+pad.north<g->south || p.north-pad.north>g->north)
+                    no_data(x,y);
+            }
+    }
+    for (unsigned j=0;j<damaged_count;j++) {
+        const u8 *q=idx+32*damaged[j];
+        cz_map_pixel_t p=cz_map_pixel(chunk_origin(q,0)/8+128,chunk_origin(q,1)/8+128);
+        int radius=724/cz_map_mpp4(cz_map_view.mpp);
+        if (p.x+radius<0 || p.x-radius>=320 || p.y+radius<CZ_MAP_TOP || p.y-radius>=170) continue;
+        no_data(CZ_CLAMP(p.x,22,298),CZ_CLAMP(p.y,40,153));
+    }
+}
+
 void cz_map_city(bool buildings)
 {
     if (city_file) {
@@ -269,8 +298,11 @@ void cz_map_city(bool buildings)
             stream_failures++;
             buildings_close();
             clear_map();
-            cz_ui_toast("Tile unavailable",1000);
-        }
+            if (view_unavailable) {
+                no_data(160,65);
+                cz_gfx_text(118,110,"SD read failed",&cz_font_6x8,CZ_RED,CZ_WHITE);
+            } else cz_gfx_text(115,65,"Map draw failed",&cz_font_6x8,CZ_RED,CZ_WHITE);
+        } else mark_unavailable();
         return;
     }
     MP_START(t_city);

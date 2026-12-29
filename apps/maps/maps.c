@@ -414,9 +414,9 @@ static void help(void)
     if (cz_map_region_active()) {
         const char *rows[] = {
             "Arrows  Pan       I/O    Zoom",
-            "M Maps   J Japan   K Kanto   B Hokkaido",
+            "M       Choose region",
             "Tab HUD           Enter / Esc  Return",
-            cz_map_sapporo() ? "S Find    Y Saved    A Set start" : "S Open Sapporo",
+            cz_map_sapporo() ? "S Find    B Bookmarks    A Set start" : "S Open Sapporo",
             cz_map_sapporo() ? "W Pin     D Walk     L Steps" : "",
         };
         cz_gfx_fill_rect(0,CZ_UI_APP_Y,320,CZ_UI_APP_H,INK);
@@ -434,10 +434,9 @@ static void help(void)
         "0       North up   U      Course up",
         "3       Buildings  Tab    HUD",
         "S       Find       V      Search mode",
-        "W       Pin/clear  Y      Saved",
+        "W       Pin/clear  B      Bookmarks",
         "D       Walk/line  L      Steps",
         "A       Packs      M      Regions",
-        "J Japan     K Kanto     B Hokkaido",
         sim ? "Space   Play/pause  T Speed  N Step" :
         plan ? "R       Start at map centre" : "Enter   Return to GPS position",
         sim ? "R Reset    P Simulate walk    G GPS" :
@@ -548,7 +547,7 @@ wait_for_input:
         }
         if (!cz_map_region_active() && nav.mpp>8 && outside_pack() &&
             ((browsing() && !receiving && key==CZ_KEY_R) ||
-             (!nav.pinned && (key==CZ_KEY_W || key==CZ_KEY_Y || key==CZ_KEY_D)))) {
+             (!nav.pinned && (key==CZ_KEY_W || key==CZ_KEY_D)))) {
             cz_ui_toast("Outside local map",1000);
             continue;
         }
@@ -561,7 +560,7 @@ wait_for_input:
         if ((receiving || browsing()) &&
             (key==CZ_KEY_P || key==CZ_KEY_N || key==CZ_KEY_T || key==CZ_KEY_SPACE || key==CZ_KEY_R))
             continue;
-        if (key == CZ_KEY_M || key == CZ_KEY_J || key == CZ_KEY_K || key == CZ_KEY_B ||
+        if (key == CZ_KEY_M ||
             (cz_map_region_active() && key != CZ_KEY_H && key != CZ_KEY_TAB &&
              key != CZ_KEY_SPACE && key != CZ_KEY_V && key != CZ_KEY_T && key != CZ_KEY_N)) {
             cz_ui_set_tick(0);
@@ -580,7 +579,7 @@ wait_for_input:
             if (choice >= 0) backend = choice;
             break;
         }
-        case CZ_KEY_Y: {
+        case CZ_KEY_B: case CZ_KEY_Y: {
             if (!cz_map_tokyo() && !browsing()) {
                 cz_ui_toast("Saved places need a city map",1500);
                 break;
@@ -588,10 +587,13 @@ wait_for_input:
             cz_ui_set_tick(0);
             timer = 0;
             cz_map_point_t pin;
-            if (cz_map_saved_named(false,nav.pinned,nav.pinned ? nav.pin : nav.center,
+            cz_map_point_t save=nav.pinned ? nav.pin : nav.center;
+            if (cz_map_saved_named(false,nav.pinned,save,
                                    &pin,pin_name,sizeof pin_name)) {
                 destination(pin);
-                overview();
+                nav.center=pin;
+                nav.follow=false;
+                if (nav.mpp>8) nav.mpp=2;
             }
             break;
         }

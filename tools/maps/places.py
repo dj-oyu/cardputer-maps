@@ -58,7 +58,17 @@ def convert(path, sapporo=False, *, grid=None, bounds=(-700,-530,700,530), optio
                 keywords.append(tags[key])
         display = field(name, 60)
         if display:
-            found.add((x, y, display, field(" ".join(keywords), 64)))
+            # Preserve an exact OSM address as a tab-delimited suffix.
+            # field() normalizes whitespace, so legacy keywords have no tab.
+            address = tags.get("addr:full")
+            if not address and tags.get("addr:housenumber"):
+                parts = [tags.get(k) for k in ("addr:city", "addr:suburb",
+                         "addr:quarter", "addr:street", "addr:block_number")]
+                if any(parts):
+                    address = " ".join(p for p in parts if p) + " " + tags["addr:housenumber"]
+            addr = " ".join((address or "").split()).encode()
+            suffix = b"\t"+addr if 0 < len(addr) <= 31 else b""
+            found.add((x, y, display, field(" ".join(keywords), 64-len(suffix))+suffix))
     if optional and not found:
         return None
     if not found or len(found) > 2048:

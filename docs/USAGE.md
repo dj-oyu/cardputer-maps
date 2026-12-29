@@ -40,19 +40,23 @@ status bar. The title shows the pack and metres per pixel. The UI is in English.
   the map centre. A route from your current position requires a fix.
 * In **MAP** mode, **R** sets the walking start at the crosshair. The
   mint marker identifies that start. **S** selects a destination or **W**
-  sets one at the crosshair. **Y** manages bookmarks kept separately for
+  sets one at the crosshair. **B** manages bookmarks kept separately for
   each pack ID. Keep the same origin when updating that ID. Simulation
   controls are disabled during live reception and offline planning.
 
 * **M** opens the [regional atlas](modules/maps-regions.md) when installed.
-  **J**, **K** and **B** jump to Japan, Kanto and Hokkaido. **S** from the
+  **S** from the
   overview opens Sapporo Station. Press **S** again for nearby places.
   In Sapporo, **A** sets the start at the crosshair. **W** sets or clears
   a destination and **D** fits the walk. The default start is the station.
   **Enter** returns to the local view, **Esc** restores the previous local view.
-* **Y** opens saved places in either city. Save the destination or, with
-  no pin, the map centre. Enter a name, then select a saved item to use
-  it as a destination or remove it. These files stay on the SD card.
+* **B** opens the active city’s bookmarks. **Y** remains an alias.
+  Use Up/Down and Enter to jump to a saved point. **A** adds the pin or
+  map centre. Type a name or address, or submit an empty name for the
+  exact POI address, pin label or local coordinates, in that order. **D** or Delete requests confirmation
+  before deleting. Esc returns to the map. Up to 24 entries per city.
+* **No Data** marks uncovered areas or damaged chunks. A failed SD read
+  for a whole view is reported separately. An empty street cell is valid.
 * **L** opens walking details in either city. Select a bend to centre it.
   The estimated time assumes 80 metres per minute. The start and end gaps
   are straight-line offsets from the mapped path, excluded from the estimate.
