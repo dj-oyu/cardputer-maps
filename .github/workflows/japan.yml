@@ -53,7 +53,8 @@ jobs:
           persist-credentials: false
       - name: Install PBF reader on hosted runner
         if: contains(fromJSON('["hokkaido","tohoku","kanto","chubu","kansai","chugoku","shikoku","kyushu"]'), matrix.batch)
-        run: python3 -m pip install --only-binary=:all: osmium==4.0.2
+        run: |
+          python3 -m pip install --only-binary=:all: osmium==4.0.2
       - name: Convert and validate
         timeout-minutes: 315
         run: python3 -uB tools/maps/national.py "$BATCH" --revision "$GITHUB_RUN_NUMBER"
