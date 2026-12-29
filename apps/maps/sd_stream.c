@@ -136,8 +136,9 @@ static u8 *slot_ptr(unsigned slot)
     return s.data[slot/BANK] + slot%BANK*PAGE;
 }
 
-static bool fill(const plan_t *p, bool hint)
+static bool fill(const plan_t *p, bool hint, bool partial)
 {
+    unsigned failures = 0;
     plan_t misses = {0};
     for (unsigned i = 0; i < p->count; ++i) {
         int j = find_page(p->page[i]);
@@ -185,7 +186,12 @@ static bool fill(const plan_t *p, bool hint)
         }
         if (!ok || last_revision == ~(u64)0) {
             ++s.stats.errors;
-            return false;
+            if (ok || !partial || ++failures >= 3) return false;
+            /* The failed run has stamp zero. Do not promote a short
+             * transfer or retry a missing card indefinitely. */
+            i += n;
+            cz_yield();
+            continue;
         }
         u8 cost = n < RUN/2 ? RUN/2 - n : 0;
         u64 revision = ++last_revision;
@@ -204,7 +210,7 @@ static void prefetch(void *unused)
         while (!s.busy && !s.stop) cz_waitq_wait(&s.wake, -1);
         if (s.stop) break;
         /* On a speculative failure leave the missing pages for demand I/O. */
-        fill(&s.pending, true);
+        fill(&s.pending, true, false);
         s.busy = false;
         cz_waitq_wake_all(&s.done);
     }
@@ -287,7 +293,7 @@ bool sd_stream_need(u32 offset, u32 length, bool speculative)
     return true;
 }
 
-bool sd_stream_prepare(void)
+static bool prepare(bool partial)
 {
     if (!s.file || s.failed || s.ready) return false;
     /* Cancel unissued hints. A DMA already in flight owns its destination
@@ -298,7 +304,7 @@ bool sd_stream_prepare(void)
     while (s.demand.count > s.capacity)
         if (!add_bank()) return false;
     for (unsigned j = 0; j < s.capacity; ++j) s.slot[j].pinned = false;
-    if (!fill(&s.demand, false)) return false;
+    if (!fill(&s.demand, false, partial)) return false;
     s.ready = true;
     if (!s.hints.count) return true;
     if (s.worker) {
@@ -307,10 +313,13 @@ bool sd_stream_prepare(void)
         cz_waitq_wake_one(&s.wake);
         cz_yield(); /* launch the first read before drawing */
     } else {
-        fill(&s.hints, true);
+        fill(&s.hints, true, false);
     }
     return true;
 }
+
+bool sd_stream_prepare(void) { return prepare(false); }
+bool sd_stream_prepare_partial(void) { return prepare(true); }
 
 /* The maximum is an exact version for a fixed range. A replacement of
  * even its oldest page receives a number newer than the previous maximum.

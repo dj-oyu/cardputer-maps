@@ -165,6 +165,20 @@ static void check_validation(void)
     sd_stream_stats(&stats);
     assert(stats.scatter_bytes == 2*LENGTH && stats.errors == 1);
     assert(!proof);
+    /* Keep readable neighbours when the SD card returns a short read. */
+    sd_stream_close();
+    assert(sd_stream_open(&file,sizeof disk,SD_STREAM_SYNC));
+    sd_stream_begin();
+    assert(sd_stream_need(0,PAGE_SIZE,false) && sd_stream_prepare());
+    file.short_read=true;
+    sd_stream_begin();
+    assert(sd_stream_need(0,2*PAGE_SIZE,false) && sd_stream_prepare_partial());
+    assert(sd_stream_data(0,16) && !sd_stream_data(PAGE_SIZE,16));
+    assert(!sd_stream_revision(PAGE_SIZE-4,8));
+    file.short_read=false;
+    sd_stream_begin();
+    assert(sd_stream_need(0,2*PAGE_SIZE,false) && sd_stream_prepare_partial());
+    assert(sd_stream_revision(PAGE_SIZE-4,8));
     sd_stream_close();
 }
 

@@ -25,6 +25,9 @@ void sd_stream_begin(void);
  * demand pages, allocated in banks of 64. Extra hints are silently dropped. */
 bool sd_stream_need(u32 offset, u32 length, bool speculative);
 bool sd_stream_prepare(void);
+/* Keep healthy pinned pages when a demand read fails. Missing ranges
+ * still return NULL and revision zero. Used only by the map renderer. */
+bool sd_stream_prepare_partial(void);
 /* After prepare, return a nonzero revision for a readable range, or zero
  * if unavailable. Stable across hits, changes whenever any backing page
  * is reloaded. Compare only for the same immutable pack and chunk index. */

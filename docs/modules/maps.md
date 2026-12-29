@@ -70,6 +70,15 @@ Use S to find a place, L to inspect [path bends](maps-routing.md) and P
 to simulate that path in Tokyo. Sapporo has a separate local walk planner
 with a movable start. It leaves the Tokyo receiver and destination intact.
 
+## Unavailable cells
+
+The city renderer checks CRCs before use. It skips unreadable chunks and
+marks up to 64 affected cells per frame with No Data. A short SD transfer
+invalidates that run, while healthy pages remain pinned. Three failed runs
+in a frame, or a view with no readable requested chunks, produce a full
+view error. Other stream callers retain strict all-or-nothing preparation.
+Blank areas inside a valid pack do not imply damage.
+
 ## Saved places
 
 B (or Y) lists up to 24 named coordinates per city from `/sd/maps/tokyo.fav`

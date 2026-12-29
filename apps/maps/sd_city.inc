@@ -284,7 +284,7 @@ static bool prepare_view(bool city) {
     }
     previous_view = cz_map_view;
     have_previous = true;
-    if (!sd_stream_prepare())
+    if (!sd_stream_prepare_partial())
         return false;
     prepare_us = cz_time_us() - t;
     for (unsigned i = 0; i < pack->entries; i++) {
@@ -297,6 +297,11 @@ static bool prepare_view(bool city) {
             if (!memcmp(a,b,8) && a[10]==b[10]) break;
         }
         if (j==damaged_count && j<CZ_ARRAY_SIZE(damaged)) damaged[damaged_count++]=i;
+    }
+    if (visible_chunks && damaged_count) {
+        unsigned i=0;
+        while (i<pack->entries && !selected[i]) ++i;
+        if (i==pack->entries) return false;
     }
     view_unavailable=false;
     return true;
