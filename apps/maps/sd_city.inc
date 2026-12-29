@@ -1,5 +1,5 @@
 /* Experimental Tokyo stream. Included by tokyo.c for access to the same road
- * queue and GL context. Manifest generated from the selected PC snapshot. */
+ * styles and GL context. Manifest generated from the selected PC snapshot. */
 #include "tokyo_manifest.h"
 #include "sd_stream.h"
 #include <stdlib.h>
@@ -284,22 +284,16 @@ static void order_buildings(void) {
     }
 }
 static cz_map_pixel_t projected_vertices[2048];
-extern bool map_triangle(const cz_map_pixel_t *p, u8 r, u8 g, u8 b);
 static bool draw_stream(bool city) {
-    replay_roads = false;
     if (!prepare_view(city))
         return false;
     cz_map_pixel_t *p = projected_vertices;
     order_buildings();
     int m = cz_map_view.mpp;
     used_v3d = false;
-    pipeline = true;
     for (int pass = 1; pass <= 8; pass++) {
-        if (pass == 7) {
-            drain_roads(CONTINUE);
-            if (!buildings_begin())
-                return false;
-        }
+        if (pass == 5 && !buildings_begin())
+            return false;
         if (pass == 8) {
             if (!buildings_flush())
                 return false;
@@ -349,8 +343,13 @@ static bool draw_stream(bool city) {
                     for (unsigned j = 0; j < nv; j++, a += 6)
                         p[j] =
                             project_point(vx + (i16)r16(a), vy + (i16)r16(a + 2), (i16)r16(a + 4));
-                    for (unsigned j = 0; j < nt; j++, a += 8) {
-                        cz_map_pixel_t t[3] = {p[r16(a)], p[r16(a + 2)], p[r16(a + 4)]};
+                    if (!map_mesh(p, a, nt))
+                        return false;
+#if defined(CZ_MAP_BENCH) && defined(CZ_V3D_STALL_BENCH)
+                    /* Legacy visible triangle statistics only. */
+                    for (unsigned j = 0; j < nt; j++) {
+                        const u8 *f = a + 8 * j;
+                        cz_map_pixel_t t[3] = {p[r16(f)], p[r16(f + 2)], p[r16(f + 4)]};
                         if (((t[1].x - t[0].x) * (t[2].y - t[0].y) ==
                                  (t[2].x - t[0].x) * (t[1].y - t[0].y) ||
                              (t[0].y < 34 && t[1].y < 34 && t[2].y < 34) ||
@@ -358,11 +357,12 @@ static bool draw_stream(bool city) {
                              (t[0].x < 0 && t[1].x < 0 && t[2].x < 0) ||
                              (t[0].x >= 320 && t[1].x >= 320 && t[2].x >= 320)))
                             continue;
-                        int col = a[6];
-                        if (!map_triangle(t, col * 3 / 4, 20 + col * 4 / 5, 36 + col * 5 / 6))
-                            return false;
                         building_triangles++;
                     }
+#else
+                    building_triangles += nt;
+#endif
+                    a += 8 * nt;
                     drawn_count += building_triangles != before;
                     a += 2 * (nv & 1);
                     continue;
@@ -388,16 +388,11 @@ static bool draw_stream(bool city) {
                         if (pass == 4)
                             cz_gfx_line_w(p[j - 1].x, p[j - 1].y, p[j].x, p[j].y, 1,
                                           CZ_RGB(149, 141, 142));
-                        else {
-                            if (queued == MAP_ROAD_CHUNK)
-                                drain_roads(CONTINUE);
-                            roads[queued++] =
-                                (road_t){p[j - 1], p[j], 1 + (pass == 5 ? 5 : 10) / m, pass == 6};
-                        }
+                        else if (!road_quad(p[j - 1], p[j], 1 + (pass == 5 ? 5 : 10) / m, pass == 6))
+                            return false;
                     }
             }
         }
     }
-    pipeline = false;
-    return !replay_roads;
+    return true;
 }

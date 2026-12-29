@@ -10,7 +10,6 @@
 #include <cz/ui.h>
 #include "buildings.h"
 #include "map_gl.h"
-#include "project.h"
 #include <cz/mem.h>
 #include <cz/gfx.h>
 #include <cz/kernel.h>
@@ -18,22 +17,13 @@
 typedef struct { u8 *data; size_t size; } layer_t;
 static layer_t streets, skyline, graph;
 static bool tiled;
-static int projection;
-
-bool cz_map_accelerated(void) { return projection!=PROJ_CPU; }
-
-const char *cz_map_projection(bool cycle)
+const char *cz_map_projection(bool explain)
 {
-    static const char *const names[]={"CPU","NEON","QPU"};
-    if (cycle) projection=(projection+1)%3;
-    return names[projection];
+    if (explain) cz_ui_toast("CPU coordinates / GL drawing",1000);
+    return "CPU";
 }
 static bool drawing_v3d, failed_v3d, used_v3d;
-static bool gpu_roads;
-typedef struct { cz_map_pixel_t a,b; int width; bool major; } road_t;
-static road_t roads[MAP_ROAD_CHUNK];
-static unsigned queued;
-static bool pipeline, replay_roads;
+static bool gpu_roads, replay_roads;
 
 bool cz_map_gpu_roads(void) { return gpu_roads; }
 
@@ -43,39 +33,13 @@ void cz_map_toggle_roads(void)
     cz_ui_toast(gpu_roads ? "Roads: GL" : "Roads: CPU",1000);
 }
 
-static void cpu_road(road_t s)
+static void finish_roads(void)
 {
-    cz_gfx_line_w(s.a.x,s.a.y,s.b.x,s.b.y,s.width,s.major ? CZ_RGB(255,192,89) : CZ_WHITE);
-}
-
-/* Keep private segments across tile I/O. Map the VBO only at submission. */
-enum boundary { COMPOSITE, CONTINUE, KICK };
-static void drain_roads(enum boundary end)
-{
-    if (!queued) return;
-    MP_START(t_road);
-#if defined(CZ_MAP_BENCH) && defined(CZ_V3D_STALL_BENCH)
-    u32 nested = map_profile ? map_profile->us[MP_SUBMIT] : 0;
-#endif
-    bool ok=buildings_begin();
-    for (unsigned i=0; ok && i<queued; ++i) {
-        road_t s=roads[i];
-        ok=road_quad(s.a,s.b,s.width,s.major);
-    }
-    MP_END(t_road, MP_ROAD);
-#if defined(CZ_MAP_BENCH) && defined(CZ_V3D_STALL_BENCH)
-    if (map_profile) map_profile->us[MP_ROAD] -= map_profile->us[MP_SUBMIT]-nested;
-#endif
-    if (ok && end == KICK) ok = map_gl_kick();
-    if (ok && end == COMPOSITE) ok = buildings_flush();
-    if (!ok) {
-        if (pipeline) replay_roads = true;
-        buildings_close();
+    if (gpu_roads && !buildings_flush()) {
+        replay_roads=true;
         gpu_roads=false;
-        for (unsigned i=0; i<queued; ++i) cpu_road(roads[i]);
         cz_ui_toast("Roads reverted to CPU",1500);
     }
-    queued=0;
 }
 
 bool cz_map_has_gl(void) { return used_v3d; }
@@ -129,9 +93,7 @@ void cz_map_close_city(void)
 #ifdef CZ_MAP_SD_TRIAL
     close_stream();
 #endif
-    projection=PROJ_CPU;
     gpu_roads=false;
-    queued=0;
     buildings_close();
     drawing_v3d = failed_v3d = used_v3d = false;
     cz_map_tiles_close();
@@ -187,8 +149,8 @@ static void draw_record(const u8 *d, const cz_map_pixel_t *p)
 {
     int mpp = cz_map_view.mpp;
     int kind = d[0], n = d[2];
-    if (kind!=5 && kind!=6 && !(pipeline && (kind==7 || kind==8 || kind==10)))
-        drain_roads(COMPOSITE);
+    if (kind!=5 && kind!=6 && kind!=7 && kind!=10 && (kind!=8 || label_pass))
+        finish_roads();
     if (kind == 8 && !label_pass) {
         if (d[1] && d[1] < CZ_ARRAY_SIZE(labels))
             for (int k = 0; k < 12; ++k) labels[d[1]][k] = d[k];
@@ -225,32 +187,22 @@ static void draw_record(const u8 *d, const cz_map_pixel_t *p)
         } else if (kind <= 3) cz_map_fill(p,n,colors[kind],255);
         else if (kind <= 6) {
             int w = kind == 4 ? 1 : 1 + (kind == 5 ? 5 : 10)/mpp;
+            MP_START(t_road);
             for (int i=1; i<n; ++i) {
-                if (kind==4) {
+                if (kind==4 || !gpu_roads)
                     cz_gfx_line_w(p[i-1].x,p[i-1].y,p[i].x,p[i].y,w,colors[kind]);
-                    continue;
+                else if (!road_quad(p[i-1],p[i],w,kind==6)) {
+                    buildings_close();
+                    gpu_roads=false;
+                    replay_roads=true;
                 }
-                road_t segment={p[i-1],p[i],w,kind==6};
-                if (queued==CZ_ARRAY_SIZE(roads)) drain_roads(pipeline ? KICK : COMPOSITE);
-                if (gpu_roads) roads[queued++]=segment;
-                else cpu_road(segment);
             }
+            MP_END(t_road, MP_ROAD);
         }
     }
 }
 
-/* Tile callback data may live in an evicted page or a stack scratch buffer.
- * Copy records before returning and preserve their original painter order. */
-static struct {
-    u8 records[6*PROJ_POINTS]; /* >=2 points per 4-byte record header */
-    float xy[2*PROJ_POINTS];
-    cz_map_pixel_t pixels[PROJ_POINTS];
-    u8 codes[PROJ_POINTS];
-    unsigned count, bytes;
-    int roof;
-} batch;
-
-static void scalar_record(const u8 *d)
+static void visit(const u8 *d)
 {
     cz_map_pixel_t p[128];
     for (unsigned i=0; i<d[2]; ++i) {
@@ -258,46 +210,6 @@ static void scalar_record(const u8 *d)
         p[i]=cz_map_pixel((i16)(q[0]|q[1]<<8),(i16)(q[2]|q[3]<<8));
     }
     draw_record(d,p);
-}
-
-static void drain(void)
-{
-    if (!batch.count) return;
-    if (drawing_v3d && !pipeline) flush_faces();
-    if (!project_points(batch.xy,batch.count,projection,batch.pixels,batch.codes,batch.roof)) {
-        projection=PROJ_CPU;
-        cz_ui_toast("Projection unavailable: CPU",1500);
-    }
-    unsigned first=0;
-    for (unsigned offset=0; offset<batch.bytes;) {
-        const u8 *d=batch.records+offset;
-        if (projection==PROJ_CPU) scalar_record(d);
-        else if (map_visible(batch.codes+first,d[2])) draw_record(d,batch.pixels+first);
-        first+=d[2];
-        offset+=4+4*d[2];
-    }
-    batch.count=batch.bytes=batch.roof=0;
-    if (drawing_v3d && !pipeline) flush_faces();
-}
-
-static void visit(const u8 *d)
-{
-    unsigned n=d[2];
-    if (batch.count+n>PROJ_POINTS || (d[0]>=7 && d[0]!=10)) drain();
-    if (projection==PROJ_CPU || d[0]==8) {
-        scalar_record(d);
-        return;
-    }
-    if (d[0]==7) return;
-    if (d[0]==10) batch.roof=CZ_MAX(batch.roof,1+d[1]/(2*cz_map_view.mpp));
-    memcpy(batch.records+batch.bytes,d,4+4*n);
-    batch.bytes+=4+4*n;
-    for (unsigned i=0; i<n; ++i) {
-        const u8 *q=d+4+4*i;
-        batch.xy[2*batch.count]=(i16)(q[0]|q[1]<<8)-cz_map_view.center.east;
-        batch.xy[2*batch.count+1]=(i16)(q[2]|q[3]<<8)-cz_map_view.center.north;
-        ++batch.count;
-    }
 }
 
 static void render(layer_t layer)
@@ -308,20 +220,16 @@ static void render(layer_t layer)
         visit(d);
         offset+=4+d[2]*4;
         if (++records%128==0) {
-            if (drawing_v3d && !pipeline) flush_faces();
             MP_START(t_yield);
             cz_yield();
             MP_END(t_yield, MP_YIELD);
         }
     }
-    drain();
-    if (!pipeline) drain_roads(COMPOSITE);
 }
 
 static void clear_map(void)
 {
-    queued=0;
-    batch.count=batch.bytes=batch.roof=0;
+    replay_roads=false;
     cz_gfx_fill_rect(0,34,320,106,CZ_RGB(240,236,224));
     for (unsigned i = 0; i < CZ_ARRAY_SIZE(labels); ++i) labels[i][0] = 0;
 }
@@ -331,6 +239,11 @@ void cz_map_remote_city(u8 *data, size_t size)
     clear_map();
     label_pass = true;
     render((layer_t){data,size});
+    finish_roads();
+    if (replay_roads) {
+        clear_map();
+        render((layer_t){data,size});
+    }
 }
 
 void cz_map_city(bool buildings, bool cpu_only)
@@ -340,7 +253,6 @@ void cz_map_city(bool buildings, bool cpu_only)
         clear_map();
         if (!draw_stream(buildings)) {
             stream_failures++;
-            pipeline=false;
             buildings_close();
             clear_map();
             cz_ui_toast("Tile unavailable",1000);
@@ -356,6 +268,7 @@ void cz_map_city(bool buildings, bool cpu_only)
                                     c.east+d.east,c.north+d.north,visit)) {
         cz_map_tiles_close();
         tiled = false;
+        buildings_close();
         clear_map();
         layer_t backup;
         if (load(&backup,"/sd/maps/tokyo.bin",false)) {
@@ -365,16 +278,9 @@ void cz_map_city(bool buildings, bool cpu_only)
             cz_ui_toast("Map tile read failed",1500);
         }
     }
-    /* No GL frame lease is held over a yield. Keep the conservative
-     * boundaries for tile I/O, remote maps and shared QPU projection. */
-    pipeline = !tiled && projection != PROJ_QPU && gpu_roads;
-    replay_roads = false;
     if (!tiled) render(streets);
-    else drain();
-    bool join = pipeline && buildings && !cpu_only && !failed_v3d;
-    drain_roads(join ? CONTINUE : COMPOSITE);
+    finish_roads();
     if (replay_roads) {
-        pipeline = false;
         cz_map_city(buildings, cpu_only);
         return;
     }
@@ -391,7 +297,6 @@ void cz_map_city(bool buildings, bool cpu_only)
             drawing_v3d = false;
             if (failed_v3d) {
                 /* Discard the whole partial overlay before replaying on CPU. */
-                pipeline = false;
                 cz_map_city(buildings,true);
                 return;
             }
@@ -402,7 +307,6 @@ void cz_map_city(bool buildings, bool cpu_only)
         if (map_profile) map_profile->us[MP_TOWER] -= map_profile->us[MP_SUBMIT]+map_profile->us[MP_BLIT]+map_profile->us[MP_YIELD]-nested;
 #endif
     }
-    pipeline = false;
     MP_START(t_label);
     label_pass = true;
     for (unsigned i = 1; i < CZ_ARRAY_SIZE(labels); ++i)
@@ -419,17 +323,6 @@ void cz_map_city(bool buildings, bool cpu_only)
 #include <cz/hal.h>
 map_profile_t *map_profile;
 bool map_profile_busy;
-
-/* Diagnostic control only. Include the copy in MP_BLIT and report its
- * duration separately, never bill it twice. */
-const u16 *map_profile_source(const u16 *pixels)
-{
-    if (!map_profile || !map_profile->scratch) return pixels;
-    u64 start = cz_time_us();
-    memcpy(map_profile->scratch, pixels, 320*106*sizeof(u16));
-    map_profile->copy_us += cz_time_us()-start;
-    return map_profile->scratch;
-}
 
 void map_profile_submit(u64 start)
 {
@@ -455,18 +348,16 @@ static int mapbench(cz_tty_t *tty,int argc,char **argv)
     bool plain = burst || (lcd && !strcmp(argv[2],"plain"));
     bool sample = !lcd || !strcmp(argv[2],"sample");
     bool city = lcd && !strcmp(argv[2],"city");
-    bool copy = lcd && !strcmp(argv[2],"copy");
     bool still = lcd && !strcmp(argv[2],"still");
-    if (lcd && !sample && !plain && !city && !still && !copy && strcmp(argv[2],"stages")) return 1;
+    if (lcd && !sample && !plain && !city && !still && strcmp(argv[2],"stages")) return 1;
     if (lcd && !cz_display_is_on()) return 1;
     if (strcmp(argv[1],"gl")) return 1;
     map_profile_busy = true;
     int rc=1;
     cz_v3d_stall_t *stats=cz_malloc(128*sizeof(*stats));
     u16 *pix=cz_calloc(320*170,2);
-    u16 *scratch = copy ? cz_malloc(320*106*sizeof(u16)) : NULL;
     u64 load_start = cz_time_us();
-    if ((copy && !scratch) || !pix || !stats || !load(&streets,"/tmp/m-road.bin",false) ||
+    if (!pix || !stats || !load(&streets,"/tmp/m-road.bin",false) ||
         !load(&skyline,"/tmp/m-city.bin",true)) goto done;
     if (lcd) cz_tty_printf(tty,"mapload us=%u\n",(unsigned)(cz_time_us()-load_start));
     cz_gfx_ctx_t ctx;
@@ -492,7 +383,7 @@ static int mapbench(cz_tty_t *tty,int argc,char **argv)
         int k=still ? 1 : i/2;
         unsigned index=k*(cz_map_route_count-1)/4;
         cz_map_camera(cz_map_route[index],4-k,k*27);
-        map_profile_t profile = {.scratch = scratch};
+        map_profile_t profile = {0};
         if (lcd && (!burst || !j)) cz_display_wait_idle();
         if (sample) cz_v3d_stall_begin(stats,128,NULL);
         if (lcd && !plain) map_profile = &profile;
@@ -539,7 +430,7 @@ static int mapbench(cz_tty_t *tty,int argc,char **argv)
             cz_tty_printf(tty,"%u %u %u %u %u %u %u %u %u %08x\n",
                 (unsigned)(staged-t),(unsigned)(end-staged),(unsigned)(b.busy_us-a.busy_us),
                 (unsigned)(b.pixels_sent-a.pixels_sent),b.dma_chunks-a.dma_chunks,
-                b.rects_sent-a.rects_sent,b.flushes-a.flushes,b.flushes_skipped-a.flushes_skipped,profile.copy_us,digest);
+                b.rects_sent-a.rects_sent,b.flushes-a.flushes,b.flushes_skipped-a.flushes_skipped,0u,digest);
             if (!j && i==3 && cz_write_file("/tmp/stage.565",pix,320*170*2)) {rc=3; break;}
             continue;
         }
@@ -585,11 +476,10 @@ static int mapbench(cz_tty_t *tty,int argc,char **argv)
     cz_gfx_ctx_bind(NULL,old);
 done:
     cz_map_close_city();
-    if (scratch) cz_free(scratch);
     if (pix) cz_free(pix);
     if (stats) cz_free(stats);
     map_profile_busy = false;
     return rc;
 }
-CZ_SHELL_CMD(mapbench,"mapbench gl [city|stages|plain|sample|still|copy|serial|stream]",mapbench);
+CZ_SHELL_CMD(mapbench,"mapbench gl [city|stages|plain|sample|still|serial|stream]",mapbench);
 #endif

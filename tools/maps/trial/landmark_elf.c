@@ -1,4 +1,4 @@
-/* Classic reference by default. LM_EXTENDED selects the actual Maps shaders.
+/* Classic reference by default. LM_EXTENDED selects the actual Maps layer renderer.
  * SD reads, validation, readback and logging are outside the draw timing. */
 #include <cz/elfapp.h>
 #include <cz/vfs.h>
@@ -10,10 +10,6 @@
 #ifdef LM_EXTENDED
 #include <cz/v3d.h>
 #define CZ_MAP_SD_TRIAL 1
-/* Use LM_NC to run against the original ELF ABI or isolate VBO changes. */
-#ifdef LM_NC
-#define cz_gl_create_cached(w,h) NULL
-#endif
 #ifdef LM_PROFILE
 #include "map_profile.h"
 #undef MP_START

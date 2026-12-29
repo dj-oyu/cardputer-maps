@@ -2,21 +2,20 @@
 
 Launch with `app maps`. See [controls](../USAGE.md#maps). The receiver is always
 simulated. The CPU draws the base map. On hardware, the road and PLATEAU GPU layers use OpenGL.
-A mapped stream VBO holds up to 6,144 vertices with interleaved XY and RGB.
-A linked GLSL vertex shader transforms screen coordinates and the fragment
-shader writes the interpolated colour. Positions are centred and biased
-outwards by a quarter of one 12.4 unit so truncation in the VC4 viewport
-conversion preserves the intended subpixel coordinate. The road queue holds 511 segments (3,066 vertices).
-The last revision with the direct V3D reference was 9dc9241.
-On resident Tokyo data with CPU or NEON projection, the first full road
-queue can run asynchronously while the CPU prepares more geometry. A fence
-protects reuse of the target. The remaining roads and buildings share a
-draw when they fit. Subsequent draws retain the GPU colour buffer, so the
-CPU composites the finished overlay once. Tile reads, remote maps and QPU
-projection keep separate submission boundaries. This requires a CardputerOS
-kernel with `cz_gl_create_cached` and GL fence support. The cached 320x106 RGB565
-surface uses black as a transparency key. GPU buildings use opaque roofs and painter order. CPU mode uses translucent roofs
-and outlines. Submission failure redraws the whole layer on the CPU.
+The application transforms map coordinates into pixels on CPU. It uses
+`glOrtho` to define a top-down 320 × 106 viewport and sends coloured
+road triangles with `glBegin`, `glColor3ub`, `glVertex2f` and `glEnd`. The
+Tokyo SD trial binds each projected building mesh with `glVertexPointer`
+and passes the original face indices to `glDrawElements`. Road
+widths and square caps are expressed in pixels. The kernel GL API handles
+vertex storage, clipping, submission and transparent-black composition
+through `cz_gl_create_layer` and `cz_gl_present_layer`. The Tokyo SD trial
+composites roads and buildings together, then draws labels. SD page caching
+and detail selection depend on map content and remain in Maps.
+The regional preview uses opaque GL roofs in painter order. CPU mode
+draws translucent roofs and outlines. If a GL layer fails in that preview,
+Maps redraws it on CPU. The separate SD trial reports a missing tile.
+
 There is no UART, radio, internet access or
 real location logging in the app.
 
@@ -113,8 +112,9 @@ Course up holds the last moving course while stopped or stale. Pan uses
 the inverse rotation. The initial place overview fits the destination and
 walk when possible within the four available scales. Routes are recomputed
 at each playback update with a fresh fix. These routes are experimental.
-Press P to replace the simulated trip with a selected walk. Q selects the
-[city geometry backend](maps-qpu.md) separately from the renderer.
+Press P to replace the simulated trip with a selected walk. Q explains
+the CPU coordinate transform. The [geometry benchmark](maps-qpu.md)
+runs independently of the renderer.
 
 ## Vector search and benchmark
 
@@ -184,8 +184,8 @@ recovery, zoom, pan and pin placement. Physical GNSS input and Sapporo GPU timin
 
 ## Rendering benchmark
 
-Use the CardputerOS kernel headers, including cz/gl.h with mapped VBOs
-and programmable stages. The standalone subset here is for compilation.
+Use the CardputerOS kernel headers, including cz/gl.h with the layer API.
+The standalone subset here is for compilation.
 Build the kernel with -D CZ_MAP_BENCH -D CZ_V3D_STALL_BENCH -D CZ_CLOCK_BENCH.
 Leave Maps closed. Use czterm.py put to copy local tokyo.bin to
 /tmp/m-road.bin and plateau.bin to /tmp/m-city.bin. Run benchclock 250,
@@ -239,7 +239,7 @@ The modes below replace the last argument.
 |plain|App draw and LCD totals without internal timing|
 |sample|Stage timers plus V3D performance counter sampling|
 |still|Repeat one unchanged view with buildings to check LCD suppression|
-|copy|Diagnostic only. Copy each GPU result into a reusable 67,840-byte heap buffer before keyed composition|
+|copy (historical builds only)|Diagnostic only. Copy each GPU result into a reusable 67,840-byte heap buffer before keyed composition|
 
 For the logging control, bracket sample with qclocklog start and qclocklog
 dump. Save unprefixed stage lines as MODE-API-RUN.txt (e.g. stages-gl-1.txt,
@@ -283,7 +283,7 @@ transfer size. It does not change production rendering.
 
 ### Shared blit and GL update (2026-12-29)
 
-The map GL path now converts four distinct corners per quad and reuses the
+The earlier map GL path converted four distinct corners per quad and reuses the
 diagonal. A 1 KiB lookup table preserves the exact byte-to-float division
 used for native colors. No new API is required. The companion OS changes
 stage a single uncached row for NEON keyed blits, defer eligible clears to
@@ -293,7 +293,7 @@ Using the same six views and LCD protocol on build 33e7902cc3973460,
 steady totals were 16.828 ms direct and 16.995 ms GL (60 views each).
 Composition took 3.555 ms for both and the LCD took 9.571/9.568 ms.
 The GL gap fell from 0.612 to 0.166 ms. All map hashes matched the prior
-captures. The diagnostic copy mode still stages an entire frame, whereas
+captures. The former diagnostic copy mode staged an entire frame, whereas
 the kernel uses a 640-byte row for normal rendering.
 
 ### Continuous LCD benchmark
@@ -321,8 +321,8 @@ figures. Normal navigation remains event-driven.
 
 ### GL-only rendering
 
-The 512-segment road queue adds 6 KiB of static storage on AArch64.
-Its limit matches the interleaved VBO. Painter-order boundaries, tile I/O
+In the earlier GL renderer the 512-segment road queue added 6 KiB of static storage on AArch64.
+Its limit matched the interleaved VBO. Painter-order boundaries, tile I/O
 and the CPU fallback are preserved. In the Tokyo six-view test, increasing
 the queue from 256 to 512 reduced mean layer submissions from 4.67 to 3
 and keyed composition from 3.555 to 2.284 ms. With the accompanying GL

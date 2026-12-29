@@ -66,8 +66,8 @@ The median is computed over 8-view averages. Time includes projection, GL
 submission, completion and keyed blit. It excludes opening/reading the SD
 chunk, writing captures, roads, UI and LCD transfer. SD rows are single
 open/read/close samples per variant and scale, sensitive to cache state.
-This ELF uses classic GL to reach V3D. Extended GL imports switch ELF apps
-to CPU coverage on this firmware. Keep those timings separate.
+This reference ELF uses classic GL. Keep its timings separate from
+the layer renderer and from earlier firmware with CPU-only extended GL.
 
 For a kernel build with CZ_MAP_SD_TRIAL, CZ_MAP_BENCH and CZ_V3D_STALL_BENCH,
 add CZ_MAP_LANDMARK_BENCH for lmtrace [capture] using map_gl.c. Put chunks
@@ -97,9 +97,12 @@ Keep the new policy opt-in while evaluating a distant-view fallback.
 
 ## Extended ELF GL comparison
 
-Use the same mkelfapp command with -D LM_EXTENDED to compile the actual
-map_gl.c shaders and mapped VBO path. Add -D LM_NC for firmware without the cached ELF target. Upload the binary and model files
-once. Launch it on both kernels under the same GPU grant and clock setting.
+Use the same mkelfapp command with `-D LM_EXTENDED` for the current
+Maps layer renderer in map_gl.c. The kernel must export the GL layer API.
+For comparisons with the older VBO renderer, build each ELF from its
+matching source revision. Use the same model files, GPU grant and clocks.
+The trace retains the old count of nondegenerate triangles intersecting
+the viewport bounds for comparison. All triangles are sent to GL.
 Collect elfgl.txt and p*.raw into separate before and after directories.
 This shorter test uses a fixed 15-degree view, one warm-up and four timed
 draws per variant, alternating order. Run:

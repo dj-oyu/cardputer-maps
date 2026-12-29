@@ -175,7 +175,7 @@ static void draw(unsigned rate, bool paused)
 #endif
     cz_gfx_text(11,15,"SIM",BODY,INK,MINT);
     cz_gfx_text(44,15,cz_map_tokyo() ? (buildings ? (cz_map_has_gl() ? "Tokyo GL" : "Tokyo CPU") : "Tokyo Sta") : "Port Azure",BODY,CZ_WHITE,INK);
-    if (buildings || cz_map_accelerated()) cz_gfx_text(120,19,cz_map_projection(false),SMALL,MINT,INK);
+    if (buildings) cz_gfx_text(120,19,cz_map_projection(false),SMALL,MINT,INK);
     else if (cz_map_has_tiles()) cz_gfx_text(120,19,"TILE",SMALL,MINT,INK);
     if (cz_map_gpu_roads()) cz_gfx_text(184,19,"G",&cz_font_5x7,MINT,INK);
     if (heading) cz_gfx_text(151,19,"H-UP",SMALL,CZ_ORANGE,INK);
@@ -283,7 +283,7 @@ static void help(void)
         "Arrows  Pan           Enter  Follow",
         "S Find  V Search mode W      Pin / clear",
         "D       Walk / direct U      Heading up",
-        "I/O Zoom  3 Boxes 4 Roads Q Math",
+        "I/O Zoom  3 Boxes 4 Roads Q Info",
         "Space   Play/pause    N      Step 1 sec",
         "T       Speed         R      Restart",
         "G       Toggle GNSS   M      Regions",

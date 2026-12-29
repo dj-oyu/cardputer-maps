@@ -1,3 +1,4 @@
+/* Standalone geometry benchmark only. Maps delegates rendering to GL. */
 #pragma once
 #include "view.h"
 #include "vector.h"

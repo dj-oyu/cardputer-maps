@@ -39,19 +39,21 @@ static bool valid(const u8 *b, int len) {
             if (word(b+28+6*n+8*i+2*j)>=n) return false;
     return true;
 }
-static int draw(const u8 *b,int a,int m,int top) {
-    int s=sine[a],c=sine[(a+2)%8],n=word(b+24),t=word(b+26),submitted=0;
+static const u8 *project_mesh(const u8 *b,int a,int m,int top) {
+    int s=sine[a],c=sine[(a+2)%8],n=word(b+24);
     b+=28;
     for (int i=0;i<n;i++,b+=6) {
         int x=(i16)word(b),y=(i16)word(b+2),h=(i16)word(b+4);
         xy[i]=(cz_map_pixel_t){160+((x*c-y*s)/16384+h/6-top/12)/(8*m),
                               87-((x*s+y*c)/16384+h/2-top/4)/(8*m)};
     }
-#if defined(LM_ELF) && !defined(LM_EXTENDED)
-    cz_gl_begin_frame(ctx);
-    glClear(GL_COLOR_BUFFER_BIT);
-    glBegin(GL_TRIANGLES);
-#endif
+    return b;
+}
+
+/* Keep the old visible triangle count as untimed reference metadata. */
+static int visible_faces(const u8 *b, int t)
+{
+    int submitted=0;
     for (int i=0;i<t;i++,b+=8) {
         cz_map_pixel_t p[]={xy[word(b)],xy[word(b+2)],xy[word(b+4)]};
         if ((p[1].x-p[0].x)*(p[2].y-p[0].y)==(p[2].x-p[0].x)*(p[1].y-p[0].y)
@@ -59,12 +61,30 @@ static int draw(const u8 *b,int a,int m,int top) {
             || (p[0].y>=140 && p[1].y>=140 && p[2].y>=140)
             || (p[0].x<0 && p[1].x<0 && p[2].x<0)
             || (p[0].x>=320 && p[1].x>=320 && p[2].x>=320)) continue;
-        int v=b[6];
-        if (!map_triangle(p,v*3/4,20+v*4/5,36+v*5/6)) return -1;
         submitted++;
     }
-    return map_gl_flush()?submitted:-1;
+    return submitted;
 }
+
+static bool draw(const u8 *b,int a,int m,int top)
+{
+    int t=word(b+26);
+    b=project_mesh(b,a,m,top);
+#if defined(LM_ELF) && !defined(LM_EXTENDED)
+    cz_gl_begin_frame(ctx);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glBegin(GL_TRIANGLES);
+    for (int i=0;i<t;i++,b+=8) {
+        cz_map_pixel_t p[]={xy[word(b)],xy[word(b+2)],xy[word(b+4)]};
+        int v=b[6];
+        if (!map_triangle(p,v*3/4,20+v*4/5,36+v*5/6)) return false;
+    }
+#else
+    if (!map_mesh(xy,b,t)) return false;
+#endif
+    return map_gl_flush();
+}
+
 static int trial(bool capture) {
     if (!map_gl_open()) return 1;
     for (int site=0;site<SITES;site++) for (int m=2;m<=4;m*=2) {
@@ -85,6 +105,7 @@ static int trial(bool capture) {
             }
             pos+=snprintf(logbuf+pos,sizeof logbuf-pos,"sd %d %d %d %d %u\n",site,m,i,len,us);
         }
+        int reference[2][HEADINGS];
         for (int run=-1;run<RUNS;run++) for (int j=0;j<2;j++) {
             int i=(run+1+j)%2;
             unsigned elapsed=0, tris=0;
@@ -98,8 +119,11 @@ static int trial(bool capture) {
                 if (run == -1) cz_gfx_fill_rect(0,34,320,106,0x1234);
 #endif
                 u64 start=cz_time_us();
-                int n=draw(buf[i],a,m,top);
+                bool ok=draw(buf[i],a,m,top);
                 elapsed+=cz_time_us()-start;
+                if (run==-1)
+                    reference[i][a]=visible_faces(buf[i]+28+6*word(buf[i]+24),word(buf[i]+26));
+                int n=ok ? reference[i][a] : -1;
 #ifdef LM_PROFILE
                 pos+=snprintf(logbuf+pos,sizeof logbuf-pos,"phase %d %d %d %d %u %u\n",
                               site,m,i,run,submit_us,blit_us);

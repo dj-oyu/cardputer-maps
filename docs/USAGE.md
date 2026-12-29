@@ -9,13 +9,11 @@ For Tokyo Station, follow the [local setup](modules/maps.md#private-tokyo-test-i
 The private SD image uses OpenStreetMap streets with a simulated walk towards
 Kokyo Gaien. Press **3** to cycle through approximate PLATEAU building boxes
 when loaded. The sequence is GPU (Tokyo GL), Tokyo CPU, then off.
-QEMU and devices without V3D skip the first mode. **Q** in Tokyo or Sapporo
-cycles city geometry and visibility checks through NEON, QPU and CPU.
-The small NEON or QPU label indicates acceleration. **3** controls building
-drawing independently. **4** toggles GPU road triangles in either city.
-Both layers use OpenGL. G in Tokyo and GL in Sapporo indicate GPU roads.
-Road drawing starts on CPU. QEMU keeps road drawing on CPU and falls back
-to CPU when QPU is selected.
+**Q** in Tokyo or Sapporo shows a short explanation of CPU coordinate
+projection and GL drawing. Run `mapgeom` separately to compare projection
+backends. **4** toggles GL road triangles in either city. G in Tokyo and
+GL in Sapporo indicate GL roads. Road drawing starts on CPU in the
+regional preview. The separate Tokyo SD trial uses GL for both layers.
 
 * **M** opens the [regional atlas](modules/maps-regions.md) when installed.
   **J**, **K** and **B** jump to Japan, Kanto and Hokkaido. **S** from the

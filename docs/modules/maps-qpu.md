@@ -23,25 +23,16 @@ for firmware prerequisites. The 1,238-place snapshot needs 10 mailbox calls.
 firmware, DMA and execution. Use the full scan time to compare with NEON,
 including setup, transposition, output checks and CPU copies.
 
-The Q key selects CPU, NEON or QPU transformation for city geometry
-including roads, railways, polygons and PLATEAU footprints. Labels stay
-on the CPU. The tile callback copies each record before returning so page
-eviction cannot invalidate a batch. Each job transforms up to 256 points
-on up to 12 workers. Two dot products per point use the same camera-relative
-coordinates and Q14 rotation coefficients. Each axis produces a coordinate
-and two plane bits. The CPU rejects a feature only when every point lies
-outside a common plane. Conservative margins include line caps and raised
-roofs. Final pixel bounds and roof extrusion remain on CPU.
+The Q key explains the CPU coordinate transform. Use `mapgeom` for a
+separate comparison of NEON and QPU transformations against the CPU
+reference. Each QPU job transforms up to 256 points on up to 12 workers.
+Two dot products per point use camera-relative coordinates and Q14
+rotation coefficients. Each axis produces a coordinate and two plane bits.
 
-The 4 key toggles the separate V3D road layer. The CPU expands a road
-segment into two triangles using a perpendicular half-width and square
-caps in 12.4 fixed point. A private queue retains at most 256 segments
-across tile reads. The V3D buffer is filled at submission time. A failed
-batch is redrawn with CPU lines and disables V3D roads. Railways and
-navigation markings use CPU lines. Hardware coverage and cost are untested.
-The renderer drains all prior V3D batches before launching a compute job.
-Unavailable or failed projection falls back to CPU for the session until
-the next manual selection. Set CZ_MAPS_BOXES=build/maps/plateau.bin for
+The 4 key toggles GL roads in the regional preview. Each segment uses
+two triangles with square caps in pixel coordinates. GL owns buffering
+and submission. Railways and navigation markings use CPU lines.
+Set CZ_MAPS_BOXES=build/maps/plateau.bin for
 the host suite to check the local boxes at four scales and ten headings.
 
 An empty city search uses a two-row distance kernel on up to 12 workers.

@@ -50,3 +50,19 @@ bool glUnmapBuffer(int target);
 void glUseProgram(unsigned program);
 void glVertexAttribPointer(u32 index, int size, int type, bool normalized,
                            int stride, const void *pointer);
+#define GL_MODELVIEW  0x1700
+#define GL_PROJECTION 0x1701
+cz_gl_ctx_t *cz_gl_create_layer(int w, int h);
+bool cz_gl_present_layer(cz_gl_ctx_t *ctx, int x, int y);
+void cz_gl_begin_frame(cz_gl_ctx_t *ctx);
+void glMatrixMode(int mode);
+void glLoadIdentity(void);
+void glOrtho(float l, float r, float b, float t, float znear, float zfar);
+void glBegin(int mode);
+void glColor3ub(u8 r, u8 g, u8 b);
+void glVertex2f(float x, float y);
+void glEnd(void);
+#define GL_INT 0x1404
+#define GL_UNSIGNED_SHORT 0x1403
+void glFlush(void);
+#include <cz/gl_arrays.h>
