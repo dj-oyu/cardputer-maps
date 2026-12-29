@@ -12,18 +12,21 @@ typedef struct {
 } plan_t;
 typedef struct {
     u64 stamp;
+    u64 revision; /* last successful fill, independent of LRU hits */
     u32 page;
     bool pinned, speculative;
     u8 cost; /* bonus in cache sweeps for pages expensive to fetch separately */
 } slot_t;
 
-/* Reordering slot_t frees 8 bytes/slot on AArch64. Spend part of that
- * padding on a directory for the existing 32 KiB scatter buffer. */
+/* The scatter buffer must also miss if any source page was replaced. */
 typedef struct {
     u32 offset;
     u16 length, start;
+    u64 revision;
 } span_t;
 static bool optimize = true, retain = true;
+/* The sole reader assigns increasing IDs even across file switches. */
+static u64 last_revision;
 
 static struct {
     cz_file_t *file;
@@ -180,13 +183,14 @@ static bool fill(const plan_t *p, bool hint)
             s.stats.pref_bytes += length;
             s.stats.pref_us += elapsed;
         }
-        if (!ok) {
+        if (!ok || last_revision == ~(u64)0) {
             ++s.stats.errors;
             return false;
         }
         u8 cost = n < RUN/2 ? RUN/2 - n : 0;
+        u64 revision = ++last_revision;
         for (unsigned j = 0; j < n; ++j)
-            s.slot[start+j] = (slot_t){++s.tick, first+j, true, hint, cost};
+            s.slot[start+j] = (slot_t){++s.tick, revision, first+j, true, hint, cost};
         i += n;
         if (i < misses.count) cz_yield();
     }
@@ -308,18 +312,37 @@ bool sd_stream_prepare(void)
     return true;
 }
 
-const u8 *sd_stream_data(u32 offset, u32 length)
+/* The maximum is an exact version for a fixed range. A replacement of
+ * even its oldest page receives a number newer than the previous maximum.
+ * stamp == 0 excludes evicted, pending and failed reads via find_page. */
+static inline u64 resolve_range(u32 offset, u32 length, int *slots)
 {
-    if (!s.ready || !valid(offset, length) || length > RUN*PAGE) return NULL;
+    if (!s.ready || !valid(offset, length) || length > RUN*PAGE) return 0;
     unsigned first = offset/PAGE, end = (offset+length-1)/PAGE;
-    int slots[RUN+1] = {0};
-    bool contiguous = true;
+    u64 revision = 0;
     for (unsigned i = first; i <= end; ++i) {
         int j = find_page(i);
-        if (j < 0 || !s.slot[j].pinned || s.slot[j].speculative) return NULL;
-        slots[i-first] = j;
-        if (j/BANK != slots[0]/BANK || j != slots[0] + (int)(i-first)) contiguous = false;
+        if (j < 0 || !s.slot[j].pinned || s.slot[j].speculative) return 0;
+        if (slots) slots[i-first] = j;
+        if (s.slot[j].revision > revision) revision = s.slot[j].revision;
     }
+    return revision;
+}
+
+u64 sd_stream_revision(u32 offset, u32 length)
+{
+    return resolve_range(offset, length, NULL);
+}
+
+const u8 *sd_stream_data(u32 offset, u32 length)
+{
+    int slots[RUN+1] = {0};
+    u64 revision = resolve_range(offset, length, slots);
+    if (!revision) return NULL;
+    unsigned first = offset/PAGE, end = (offset+length-1)/PAGE;
+    bool contiguous = true;
+    for (unsigned i = 1; i <= end-first; ++i)
+        if (slots[i]/BANK != slots[0]/BANK || slots[i] != slots[0] + (int)i) contiguous = false;
     if (contiguous) return slot_ptr(slots[0]) + offset%PAGE;
     /* Validation and multiple style passes often revisit the same chunk.
      * The immutable file guarantees identical bytes until close. Still
@@ -328,7 +351,7 @@ const u8 *sd_stream_data(u32 offset, u32 length)
     if (optimize) {
         for (unsigned i = 0; i < CZ_ARRAY_SIZE(s.spans); ++i) {
             span_t *span = &s.spans[i];
-            if (span->offset == offset && span->length == length)
+            if (span->offset == offset && span->length == length && span->revision == revision)
                 return s.scratch + span->start;
         }
         if (s.cursor + length > RUN*PAGE) s.cursor = 0;
@@ -338,7 +361,7 @@ const u8 *sd_stream_data(u32 offset, u32 length)
             if (span->start < start+length && span->start+span->length > start)
                 span->length = 0;
         }
-        s.spans[s.next] = (span_t){offset, (u16)length, (u16)start};
+        s.spans[s.next] = (span_t){offset, (u16)length, (u16)start, revision};
         s.next = (s.next+1) % CZ_ARRAY_SIZE(s.spans);
         s.cursor = (start+length+3u) & ~3u;
         dst += start;

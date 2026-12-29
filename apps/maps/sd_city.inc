@@ -2,7 +2,8 @@
 #include "sd_stream.h"
 static bool *selected;
 static u8 *draw_passes;
-static unsigned *building_order;
+static u16 *building_order;
+static u64 *validated;
 static cz_file_t *city_file;
 static unsigned stream_mode = 2, prepare_us, visible_chunks, building_triangles, stream_failures,
                 dma_seen;
@@ -39,6 +40,8 @@ static void close_stream(void) {
         sd_stream_close();
         cz_close(city_file);
     }
+    cz_free(validated);
+    validated = NULL;
     cz_free(idx);
     idx = chunk_bounds = NULL;
     city_file = NULL;
@@ -61,7 +64,9 @@ static bool mount_stream(void) {
     chunk_bounds=idx+32*pack->entries;
     selected=(bool *)(idx+38*pack->entries);
     draw_passes=idx+39*pack->entries;
-    building_order=(unsigned *)(void *)(idx+40*pack->entries);
+    building_order=(u16 *)(void *)(idx+40*pack->entries);
+    /* Optional per-entry memo. A tight heap still permits full validation. */
+    validated=cz_calloc(pack->entries, sizeof(*validated));
     if (!read_exact_file(pack_path("map.idx"),idx,32*pack->entries) ||
         crc(idx,32*pack->entries)!=pack->index_crc ||
         !read_exact_file(pack_path("bounds.bin"),chunk_bounds,6*pack->entries) ||
@@ -227,6 +232,28 @@ static bool validate_chunk(unsigned i, const u8 *a, u32 len) {
     }
     return !len;
 }
+/* A revision identifies the bytes of this range while pinned. The
+ * immutable index fixes its offset, length, CRC and layer for this mount.
+ * Only publish the revision after every record and index has passed. */
+static bool validate_selected(unsigned i) {
+    const u8 *q = idx + 32*i;
+    u32 offset = r32(q + 20), len = r32(q + 24);
+    u64 revision = 0;
+    if (validated) {
+        revision = sd_stream_revision(offset, len);
+        if (!revision)
+            return false;
+        if (validated[i] == revision)
+            return true;
+        validated[i] = 0;
+    }
+    if (!validate_chunk(i, sd_stream_data(offset, len), len))
+        return false;
+    if (validated)
+        validated[i] = revision;
+    return true;
+}
+
 #ifdef CZ_MAP_DMA_PROBE
 extern bool map_sd_dma_active(void);
 extern bool map_spi_dma_active(void);
@@ -253,11 +280,8 @@ static bool prepare_view(bool city) {
         return false;
     prepare_us = cz_time_us() - t;
     for (unsigned i = 0; i < pack->entries; i++)
-        if (selected[i]) {
-            u8 *q = idx + i * 32;
-            if (!validate_chunk(i, sd_stream_data(r32(q + 20), r32(q + 24)), r32(q + 24)))
-                return false;
-        }
+        if (selected[i] && !validate_selected(i))
+            return false;
     return true;
 }
 static cz_map_pixel_t project_point(int x, int y, int h) {
@@ -271,22 +295,49 @@ static cz_map_pixel_t project_point(int x, int y, int h) {
  * of their SD block and current compass bearing. */
 static unsigned building_count, drawn_count;
 static int view_depth(unsigned i) {
-    int x = (i16)r16(chunk_bounds+6*i), y = (i16)r16(chunk_bounds+6*i+2);
+    int x = (i16)r16(chunk_bounds + 6*i), y = (i16)r16(chunk_bounds + 6*i + 2);
     return x*cz_map_view.sine + y*cz_map_view.cosine;
 }
+
+/* Sort signed depth descending. Flipping every bit except the sign bit
+ * gives an ascending unsigned key, including for negative depths. */
+static unsigned depth_byte(unsigned i, unsigned shift) {
+    return (((u32)view_depth(i) ^ 0x7fffffffu) >> shift) & 255u;
+}
+
 static void order_buildings(void) {
     building_count = drawn_count = 0;
-    for (unsigned i=0; i<pack->entries; ++i) {
-        if (!selected[i] || idx[32*i+8]!=7) continue;
-        unsigned j=building_count++;
-        int depth=view_depth(i);
-        while (j && view_depth(building_order[j-1]) < depth) {
-            building_order[j]=building_order[j-1];
-            --j;
+    for (unsigned i = 0; i < pack->entries; ++i)
+        if (selected[i] && idx[32*i + 8] == 7)
+            building_order[building_count++] = (u16)i;
+    if (building_count < 2)
+        return;
+
+    /* CMP1 limits entries to 65535. The original four bytes per entry
+     * hold two u16 lists, and even the final prefix sum fits in u16.
+     * Stable low-to-high passes preserve pack order for equal depths.
+     * Four swaps leave the result at the original address. */
+    u16 *src = building_order, *dst = building_order + pack->entries;
+    for (unsigned shift = 0; shift < 32; shift += 8) {
+        u16 next[256] = {0};
+        for (unsigned j = 0; j < building_count; ++j)
+            ++next[depth_byte(src[j], shift)];
+        unsigned base = 0;
+        for (unsigned k = 0; k < 256; ++k) {
+            unsigned n = next[k];
+            next[k] = (u16)base;
+            base += n;
         }
-        building_order[j]=i;
+        for (unsigned j = 0; j < building_count; ++j) {
+            u16 i = src[j];
+            dst[next[depth_byte(i, shift)]++] = i;
+        }
+        u16 *swap = src;
+        src = dst;
+        dst = swap;
     }
 }
+
 static cz_map_pixel_t projected_vertices[2048];
 static bool draw_stream(bool city) {
     if (!prepare_view(city))

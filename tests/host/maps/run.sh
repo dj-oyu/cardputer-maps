@@ -27,3 +27,8 @@ ${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined \
     apps/maps/nmea.c apps/maps/nav.c apps/maps/atlas.c apps/maps/replay.c apps/maps/routing.c \
     -lm -o build/maps-host/switch_verify
 build/maps-host/switch_verify
+# Exercise the city renderer's private order/validation paths with an in-memory disk.
+${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+    -ffunction-sections -fdata-sections "$discard" -Iinclude -Iapps/maps tests/host/maps/city_verify.c \
+    apps/maps/sd_stream.c -lm -o build/maps-host/city_verify
+build/maps-host/city_verify

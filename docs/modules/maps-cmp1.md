@@ -153,6 +153,22 @@ index entry. Non-building entries use zeroes. For a building use its
 centre relative to the grid in metres, rounded down, and a positive
 conservative radius including projected height.
 
+The renderer orders visible buildings by descending signed view depth.
+Four stable radix passes retain index order for ties. Two u16 lists fit
+in the existing four bytes of scratch space per entry. The histogram
+uses 512 bytes on the stack.
+
+For each mounted index entry the reader may retain the last successful
+CRC and record validation as a 64-bit revision, alongside its draw mask.
+Each completed page load receives a monotonically increasing revision.
+The maximum across a fixed chunk changes on any reload, even if only the
+oldest page was replaced. All pages must be pinned for the current frame.
+The same rule protects copies assembled from noncontiguous pages.
+Failed reads and speculative pages cannot satisfy a lookup. Closing the
+pack drops its validation table. If the optional eight bytes per entry
+cannot be allocated, the reader validates every selected chunk each frame.
+These are RAM-only changes and require no pack conversion.
+
 Payload offsets are multiples of eight. Chunks are at most 32768 bytes
 and do not overlap, except identical B3D2 chunks can share an entire span
 and identical bounds across LODs. Each starts with a four-byte magic,

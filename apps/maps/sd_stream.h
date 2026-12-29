@@ -25,6 +25,10 @@ void sd_stream_begin(void);
  * demand pages, allocated in banks of 64. Extra hints are silently dropped. */
 bool sd_stream_need(u32 offset, u32 length, bool speculative);
 bool sd_stream_prepare(void);
+/* After prepare, return a nonzero revision for a readable range, or zero
+ * if unavailable. Stable across hits, changes whenever any backing page
+ * is reloaded. Compare only for the same immutable pack and chunk index. */
+u64 sd_stream_revision(u32 offset, u32 length);
 /* Only after prepare. Up to 32768 bytes, borrowed until the next data
  * call, begin or close. Do not pass this storage directly to a GPU job. */
 const u8 *sd_stream_data(u32 offset, u32 length);
