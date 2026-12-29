@@ -176,7 +176,7 @@ def _error(q, p):
                + y*(q[1]*y + q[7]*z + q[8]) + z*(q[2]*z + q[9]) + q[3])
 
 
-def _collapse(xyz, faces, target, info, anchors, mpp, views=None):
+def _collapse(xyz, faces, target, info, anchors, mpp):
     triangles = dict(enumerate(faces))
     adj = [set() for _ in xyz]
     edge = Counter()
@@ -211,18 +211,6 @@ def _collapse(xyz, faces, target, info, anchors, mpp, views=None):
     stamps = [0]*len(xyz)
 
     def enqueue(i, j):
-        if views:
-            # Only contract short projected edges. A long displacement
-            # can hide behind a small quadric error on a flat facade.
-            changes = 0
-            for view in views:
-                x, y = view[i]
-                u, v = view[j]
-                if abs(x-u) > 1 or abs(y-v) > 1:
-                    return
-                changes += (x, y) != (u, v)
-            if changes * 4 > 3 * len(views):
-                return
         # Retaining an endpoint incurs error only for the deleted endpoint.
         for keep, lose in ((i, j), (j, i)):
             if lose in fixed:
@@ -277,52 +265,7 @@ def _collapse(xyz, faces, target, info, anchors, mpp, views=None):
     return list(triangles.values())
 
 
-def _screen_pass(xyz, faces, info, mpp):
-    """Try a second pass, retaining the typed mesh on a failed image check."""
-    from landmark_view import _mesh, _project, _evaluate
-    ref = _mesh(xyz, faces)
-    top = max(p[2] for p in ref[0])
-    shift = round(4*mpp)
-    views = []
-    for dx, dy in ((0, 0), (shift, 0), (0, shift), (shift, shift)):
-        points = [(x+dx, y+dy, z) for x, y, z in ref[0]]
-        for angle in range(0, 360, 45):
-            views.append(_project(points, top, angle, mpp))
-    fixed = {choose(range(len(xyz)), key=lambda i: xyz[i][axis])
-             for axis in range(3) for choose in (min, max)}
-    # Back off when the image budget is exceeded. Rebuild from the same
-    # typed input each time, never from a failed candidate.
-    previous = len(faces)
-    for budget in (20, 5, 1):
-        target = max(24, len(faces) - max(2, len(faces)*budget//100))
-        if target <= previous and previous < len(faces):
-            continue
-        trial = _collapse(xyz, faces, target, info, fixed, mpp, views)
-        if len(trial) == len(faces):
-            break
-        previous = len(trial)
-        points, candidate = _compact(xyz, trial)
-        new = _mesh(points, candidate)
-        worst, shade = 1., 0.
-        # Hold out eight different headings and extra fractional pan
-        # offsets. Include the whole silhouette even outside the panel.
-        for dx, dy in ((0, 0), (round(2*mpp), round(6*mpp)), (round(6*mpp), 0)):
-            def shifted(mesh):
-                return [(x+dx, y+dy, z) for x, y, z in mesh[0]], mesh[1]
-            quality = _evaluate(shifted(ref), shifted(new), mpp)[0]["full"]
-            if quality["empty_pairs"]:
-                break
-            worst = min(worst, quality["worst_iou"])
-            shade = max(shade, quality["shade_mae"])
-            if worst < .995 or shade > 1:
-                break
-        else:
-            info.update(screen_worst_iou=worst, screen_shade_mae=shade)
-            return points, candidate
-    return xyz, faces
-
-
-def simplify(vertices, faces, mpp=2, *, screen=False):
+def simplify(vertices, faces, mpp=2):
     """Return vertices, index triples, metrics. Input is never mutated.
 
     Type names are geometric heuristics, not semantic building labels.
@@ -345,8 +288,5 @@ def simplify(vertices, faces, mpp=2, *, screen=False):
         if len(triangles) > target:
             triangles = _collapse(xyz, triangles, target, info, anchors, mpp)
     xyz, triangles = _compact(xyz, triangles)
-    if screen and len(triangles) > 24:
-        info["typed_triangles"] = len(triangles)
-        xyz, triangles = _screen_pass(xyz, triangles, info, mpp)
     info.update(vertices_out=len(xyz), triangles_out=len(triangles))
     return xyz, triangles, info

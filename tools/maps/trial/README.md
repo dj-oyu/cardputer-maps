@@ -166,4 +166,4 @@ ordinary frames and toktrace 8 for frames with a reuse row. Those two
 reference traces render the same route with the level fixed independently
 of cache state. Mode 9 matched across all four conditions.
 
-See [type-aware simplification and five-site measurements](LANDMARKS.md) for the optional --typed-lod experiment.
+See [type-aware simplification and five-site measurements](LANDMARKS.md) for standalone samples. Tokyo packs always use B3D2 with the original LOD rules.

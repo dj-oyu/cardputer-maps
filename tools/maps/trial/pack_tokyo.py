@@ -264,29 +264,7 @@ def simplify_building(rec, lod):
                + b''.join(pack("HHHBB",*t) for t in fs),4)
 
 
-def typed_building(record, lod, screen=False):
-    """Keep the stored centre, ID and grid. Recompute shade on changed faces."""
-    from landmark_lod import simplify, _normal
-    uid, x, y, nv, nt = struct.unpack_from('<QiiHH', record)
-    points = [tuple(c / 8 for c in p) for p in
-              struct.iter_unpack('<hhh', record[20:20+6*nv])]
-    faces = [f[:3] for f in struct.iter_unpack('<HHHBB', record[20+6*nv:20+6*nv+8*nt])]
-    if nt <= 24:
-        return record
-    vertices, faces, _ = simplify(points, faces, 1 << lod, screen=screen)
-    if len(vertices) == nv and len(faces) == nt:
-        return record
-    out = pack("QiiHH", uid, x, y, len(vertices), len(faces))
-    grid = [tuple(round(c * 8) for c in p) for p in vertices]
-    out += b"".join(pack("hhh", *p) for p in grid)
-    for face in sorted(faces, key=lambda f: sum(grid[i][2] for i in f)):
-        a, b, c = _normal(*(grid[i] for i in face))
-        shade = 91 + round(122 * max(0, (-.48*a+.36*b+.8*c)/math.hypot(a,b,c)))
-        out += pack("HHHBB", *face, shade, 0)
-    return pad(out, 4)
-
-
-def overlays(seed,chunks,bounds,typed=False,screen=False):
+def overlays(seed,chunks,bounds):
     idx = verified((seed/'map.idx').read_bytes(),
                    "d77320544e8bee58eef256ee7754092336bf1980acb33e3e6ffdcb382439ace8")
     data = verified((seed/'d0000.bin').read_bytes(),
@@ -300,8 +278,7 @@ def overlays(seed,chunks,bounds,typed=False,screen=False):
         if zlib.crc32(payload)!=digest or payload[:8]!=pack('4sHH',b'B3D2',1,0):
             raise ValueError("invalid seed mesh")
         for lod in range(4):
-            rec = (typed_building(payload[8:], lod, screen) if typed else
-                   simplify_building(payload[8:], lod))
+            rec = simplify_building(payload[8:],lod)
             uid,x,y,nv,nt = struct.unpack_from('<QiiHH',rec)
             vertices = struct.iter_unpack('<hhh',rec[20:20+nv*6])
             radius = math.ceil(max(math.hypot(a,b)+.54*abs(c) for a,b,c in vertices)/8)+2
@@ -314,7 +291,7 @@ def overlays(seed,chunks,bounds,typed=False,screen=False):
         chunks[key(x//N,y//N,2,255)].append(pad(rec,4))
 
 
-def dense_station(source, chunks, bounds, typed=False, screen=False):
+def dense_station(source, chunks, bounds):
     from station import models, encode, OVERRIDES
     sources = list(models(source))
     if len(sources) != 180 or not set(OVERRIDES) <= {u for u,_,_ in sources}:
@@ -324,8 +301,7 @@ def dense_station(source, chunks, bounds, typed=False, screen=False):
             continue
         original = encode(uid, tris, proj)
         for lod in range(4):
-            rec = (typed_building(original, lod, screen) if typed else
-                   original if lod < 2 else simplify_building(original, lod))
+            rec = original if lod < 2 else simplify_building(original, lod)
             _, x, y, nv, nt = struct.unpack_from("<QiiHH", rec)
             if not nt or nv < 3:
                 raise ValueError(uid)
@@ -373,18 +349,14 @@ def main():
     p.add_argument('--seed',type=Path,required=True)
     p.add_argument('--out',type=Path,required=True)
     p.add_argument('--station',type=Path,help="directory of verified station leaves and decoded meshes")
-    p.add_argument('--screen-lod', action='store_true',
-                   help='include typed LOD and extra projected edge checks (requires Pillow)')
-    p.add_argument('--typed-lod', action='store_true',
-                   help='use type-aware mesh simplification for all four zooms')
     p.add_argument('--fetch',action='store_true')
     args = p.parse_args()
     if args.seed.resolve() == args.out.resolve():
         p.error("Use a separate destination, not the seed directory")
     chunks,bounds = collections.defaultdict(list),{}
-    overlays(args.seed, chunks, bounds, args.typed_lod or args.screen_lod, args.screen_lod)
+    overlays(args.seed,chunks,bounds)
     if args.station:
-        dense_station(args.station, chunks, bounds, args.typed_lod or args.screen_lod, args.screen_lod)
+        dense_station(args.station, chunks, bounds)
     geometry(load_sources(args.base,args.fetch),chunks)
     trip = verified((args.base/'trip.bin').read_bytes(),
                     "f0f2fc56d045a0f652d398b9df8c7dbe68be169da97e2863240c6ffbc25ff63f")

@@ -20,28 +20,6 @@ def prism(width, height, sides=48, pitched=0):
 
 
 class LandmarkLODTest(unittest.TestCase):
-    def test_screen_lod(self):
-        mesh = prism(12, 24)
-        base = simplify(*mesh, 2)
-        v, f, stats = simplify(*mesh, 2, screen=True)
-        self.assertEqual(base, simplify(*mesh, 2))
-        self.assertEqual(stats["typed_triangles"], len(base[1]))
-        self.assertLess(len(f), len(base[1]))
-        self.assertTrue(set(v) <= set(base[0]))
-        self.assertGreaterEqual(stats["screen_worst_iou"], .995)
-        self.assertLessEqual(stats["screen_shade_mae"], 1.)
-        edges = Counter(tuple(sorted(e)) for t in f for e in zip(t, t[1:]+t[:1]))
-        self.assertEqual(set(edges.values()), {2})
-
-    def test_screen_rejects_lost_detail(self):
-        from unittest.mock import patch
-        mesh = prism(12, 24)
-        bad = dict(full=dict(worst_iou=.8, shade_mae=0., empty_pairs=0))
-        with patch("landmark_view._evaluate", return_value=(bad, None)) as check:
-            result = simplify(*mesh, 2, screen=True)
-        self.assertTrue(check.called)
-        self.assertEqual(result[:2], simplify(*mesh, 2)[:2])
-
     def test_kinds(self):
         for expected, mesh in (("spire", prism(24, 200)),
                                ("highrise", prism(65, 100)),

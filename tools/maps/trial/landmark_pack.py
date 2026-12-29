@@ -38,7 +38,7 @@ def payload(uid, vertices, faces):
     return data + bytes(-len(data) % 4)
 
 
-def generate(src, out, screen=False):
+def generate(src, out):
     meta = json.loads(Path(__file__).with_name("landmarks.json").read_text(encoding="utf8"))
     out.mkdir(parents=True, exist_ok=True)
     report = {}
@@ -48,7 +48,7 @@ def generate(src, out, screen=False):
             name = "Tokyo Metro Gov." if key == "tocho" else item["title"]
             tris = json.loads((src/(item["file"]+".json")).read_bytes())
             va, fa = original(tris, *item["reference_lon_lat"])
-            vb, fb, info = simplify(va, fa, m, screen=screen)
+            vb, fb, info = simplify(va, fa, m)
             for suffix, verts, faces in [(0, va, fa), (m, vb, fb)]:
                 data = payload(item["gml_id"], verts, faces)
                 (out/f"m{i}_{suffix}.bin").write_bytes(data)
@@ -66,7 +66,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--screen-lod", action="store_true",
-                        help="try additional edge collapses with projected image checks")
     args = parser.parse_args()
-    generate(args.source, args.output, args.screen_lod)
+    generate(args.source, args.output)
