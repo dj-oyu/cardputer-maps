@@ -35,6 +35,30 @@ to the station trial's existing seeds and LOD1 records. The four seeds are
 already simplified. Keep the ordinary trial as a baseline and regenerate
 its manifest separately. The five-site samples are independent of that pack.
 
+### Optional screen-space experiment
+
+Pass --screen-lod to landmark_pack.py or pack_tokyo.py to try extra
+edge collapses after typed simplification. This implies --typed-lod for
+pack_tokyo.py and requires Pillow. Keep the default for bulk conversion.
+Use a separate output directory. Neither the B3D2 format nor the source
+model changes.
+
+The pass tests 8 bearings and 4 pan offsets. It only considers edges
+whose projected endpoints coincide in at least a quarter of those views
+and differ by at most one pixel per axis in every view. It retries with
+smaller reductions (20%, 5%, 1% targets), keeping the existing topology
+checks and extrema. Against the typed mesh, 8 held-out bearings at 3
+offsets must each retain at least 0.995 full silhouette IoU, with pooled
+shade MAE at most 1 per offset. Empty pairs reject a candidate. This
+samples camera positions and does not guarantee identical LCD pixels.
+metrics.json includes typed_triangles for attempted passes and
+screen_worst_iou and screen_shade_mae for accepted changes.
+
+In the five-site experiment across 1, 2, 4 and 8 m/px, standalone B3D2
+LOD payloads totalled 151052 bytes before and 149980 after. The extra
+pass cost about 4.6 times the original simplification time including
+the typed pass, excluding decoding, packing and report generation.
+
 compare*.png and metrics.json use an approximate painter rasterizer. Evaluate
 at 15 + 45k degrees between the eight outline sampling bearings. Report both
 whole-building and 320 by 106 viewport intersection over union. Centre the
