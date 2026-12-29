@@ -1,17 +1,8 @@
-/* Experimental Tokyo stream. Included by tokyo.c for access to the same road
- * styles and GL context. Manifest generated from the selected PC snapshot. */
-#include "tokyo_manifest.h"
+/* Shared city renderer for installed CMP1 packs. */
 #include "sd_stream.h"
-#include <stdlib.h>
-#ifndef MT
-#define MT "/sd/toklod/"
-#endif
-#ifdef MT_BASE
-static bool baseline_pack;
-#define CITY_PATH(name) (baseline_pack ? MT_BASE name : MT name)
-#else
-#define CITY_PATH(name) MT name
-#endif
+static bool *selected;
+static u8 *draw_passes;
+static unsigned *building_order;
 static cz_file_t *city_file;
 static unsigned stream_mode = 2, prepare_us, visible_chunks, building_triangles, stream_failures,
                 dma_seen;
@@ -22,8 +13,7 @@ static unsigned lod_reused;
 static unsigned triple_seen;
 static cz_map_view_t previous_view;
 static u8 *idx, *chunk_bounds;
-static bool selected[ENTRY_COUNT];
-static u8 draw_passes[ENTRY_COUNT];
+
 static u32 crc_table[256];
 static u32 crc(const u8 *p, unsigned n) {
     u32 v = ~0u;
@@ -42,6 +32,8 @@ static bool read_exact_file(const char *path, u8 *p, unsigned n) {
     return ok;
 }
 
+#include "pack.inc"
+
 static void close_stream(void) {
     if (city_file) {
         sd_stream_close();
@@ -50,8 +42,9 @@ static void close_stream(void) {
     cz_free(idx);
     idx = chunk_bounds = NULL;
     city_file = NULL;
+    active = -1;
 }
-static bool mount_stream(void) {
+static void init_crc(void) {
     for (unsigned i = 0; i < 256; i++) {
         u32 x = i;
         for (int k = 0; k < 8; k++)
@@ -59,24 +52,33 @@ static bool mount_stream(void) {
         crc_table[i] = x;
     }
 
-    u32 expected = IDXCRC, bytes = SDLEN;
-#ifdef MT_BASE
-    if (baseline_pack) {
-        expected = BASE_CRC;
-        bytes = BASE_LEN;
+}
+
+static bool mount_stream(void) {
+    unsigned bytes=pack->bytes;
+    idx=cz_malloc(44u * pack->entries);
+    if (!idx) return false;
+    chunk_bounds=idx+32*pack->entries;
+    selected=(bool *)(idx+38*pack->entries);
+    draw_passes=idx+39*pack->entries;
+    building_order=(unsigned *)(void *)(idx+40*pack->entries);
+    if (!read_exact_file(pack_path("map.idx"),idx,32*pack->entries) ||
+        crc(idx,32*pack->entries)!=pack->index_crc ||
+        !read_exact_file(pack_path("bounds.bin"),chunk_bounds,6*pack->entries) ||
+        crc(chunk_bounds,6*pack->entries)!=pack->bounds_crc) goto bad;
+    for (unsigned i=0;i<pack->entries;i++) {
+        const u8 *q=idx+32*i;
+        unsigned size=r32(q+24);
+        if (!size || size>32768 || size>bytes || r32(q+20)>bytes-size ||
+            (q[8]!=1 && q[8]!=2 && q[8]!=7) ||
+            (q[8]==2 ? q[9]!=255 : q[9]>3)) goto bad;
+        for (int axis=0;axis<2;axis++) {
+            i64 delta=(i64)(i32)r32(q+4*axis)*32768-(axis?pack->y:pack->x);
+            if (delta < -300000 || delta > 300000) goto bad;
+        }
     }
-#endif
-    idx = cz_malloc(38 * ENTRY_COUNT);
-    if (!idx)
-        return false;
-    chunk_bounds = idx + 32 * ENTRY_COUNT;
-    if (!read_exact_file(CITY_PATH("map.idx"), idx, 32 * ENTRY_COUNT) ||
-        crc(idx, 32 * ENTRY_COUNT) != expected ||
-        !read_exact_file(CITY_PATH("bounds.bin"), chunk_bounds, 6 * ENTRY_COUNT) ||
-        crc(chunk_bounds, 6 * ENTRY_COUNT) != BNDCRC)
-        goto bad;
     cz_file_t *f;
-    if (cz_open(CITY_PATH("d0000.bin"), CZ_O_RDONLY, &f) < 0)
+    if (cz_open(pack_path("d0000.bin"), CZ_O_RDONLY, &f) < 0)
         goto bad;
     if (cz_fsize(f) != bytes || !sd_stream_open(f, bytes, stream_mode)) {
         cz_close(f);
@@ -94,7 +96,7 @@ static int chunk_origin(u8 *q, int a) {
     int v = 0;
     for (int k = 0; k < 4; k++)
         v |= ((q[10] >> (2 * k + a)) & 1) << k;
-    return (int)r32(q + a * 4) * 32768 + v * 2048 - (a ? SDY : SDX);
+    return (int)r32(q + a * 4) * 32768 + v * 2048 - (a ? pack->y : pack->x);
 }
 
 static bool in_view(unsigned i, bool city, cz_map_point_t c, cz_map_point_t d) {
@@ -122,7 +124,7 @@ static bool in_view(unsigned i, bool city, cz_map_point_t c, cz_map_point_t d) {
  * so crossing the edge of the cached area prefetches the usual level. */
 static bool reuse_detail(bool city, cz_map_point_t c, cz_map_point_t d) {
     bool have_detail = false, normal_miss = false;
-    for (unsigned i = 0; i < ENTRY_COUNT; ++i) {
+    for (unsigned i = 0; i < pack->entries; ++i) {
         const u8 *q = idx + 32 * i;
         unsigned level = q[9];
         if (level != 0 && level != 255 && (level != 1 || normal_miss))
@@ -154,7 +156,7 @@ static bool select_tiles(bool city, cz_map_point_t c, bool speculative) {
         if (!speculative)
             lod_reused = 1;
     }
-    for (unsigned i = 0; i < ENTRY_COUNT; i++) {
+    for (unsigned i = 0; i < pack->entries; i++) {
         u8 *q = idx + 32 * i;
         if (!speculative)
             selected[i] = false;
@@ -198,7 +200,9 @@ static bool validate_chunk(unsigned i, const u8 *a, u32 len) {
                 return false;
             unsigned n = r16(a + 16), nt = r16(a + 18);
             size = 20 + 6 * n + 8 * nt;
-            if (size > len || n > 2048)
+            if (size > len || n > 2048 || !n || !nt ||
+                (i64)(i32)r32(a+8)-pack->x < -300000 || (i64)(i32)r32(a+8)-pack->x > 300000 ||
+                (i64)(i32)r32(a+12)-pack->y < -300000 || (i64)(i32)r32(a+12)-pack->y > 300000)
                 return false;
             for (unsigned v = 0; v < nt; v++)
                 for (int h = 0; h < 3; h++)
@@ -237,7 +241,7 @@ static bool prepare_view(bool city) {
     if (stream_mode && have_previous && previous_view.mpp == cz_map_view.mpp &&
         previous_view.sine == cz_map_view.sine && previous_view.cosine == cz_map_view.cosine) {
         int dx = c.east - previous_view.center.east, dy = c.north - previous_view.center.north;
-        if ((dx || dy) && abs(dx) <= 256 && abs(dy) <= 256) {
+        if ((dx || dy) && dx >= -256 && dx <= 256 && dy >= -256 && dy <= 256) {
             cz_map_point_t next = {c.east + dx, c.north + dy};
             if (!select_tiles(city, next, true))
                 return false;
@@ -248,7 +252,7 @@ static bool prepare_view(bool city) {
     if (!sd_stream_prepare())
         return false;
     prepare_us = cz_time_us() - t;
-    for (unsigned i = 0; i < ENTRY_COUNT; i++)
+    for (unsigned i = 0; i < pack->entries; i++)
         if (selected[i]) {
             u8 *q = idx + i * 32;
             if (!validate_chunk(i, sd_stream_data(r32(q + 20), r32(q + 24)), r32(q + 24)))
@@ -260,19 +264,19 @@ static cz_map_pixel_t project_point(int x, int y, int h) {
     cz_map_view_t *v = &cz_map_view;
     x -= 8 * v->center.east;
     y -= 8 * v->center.north;
-    return (cz_map_pixel_t){160 + ((x * v->cosine - y * v->sine) / 16384 + h / 6) / (8 * v->mpp),
-                            87 - ((x * v->sine + y * v->cosine) / 16384 + h / 2) / (8 * v->mpp)};
+    return (cz_map_pixel_t){160 + (((i64)x * v->cosine - (i64)y * v->sine) / 16384 + h / 6) / (8 * v->mpp),
+                            87 - (((i64)x * v->sine + (i64)y * v->cosine) / 16384 + h / 2) / (8 * v->mpp)};
 }
 /* Render far buildings first for the oblique projection, independently
  * of their SD block and current compass bearing. */
-static unsigned building_order[ENTRY_COUNT], building_count, drawn_count;
+static unsigned building_count, drawn_count;
 static int view_depth(unsigned i) {
     int x = (i16)r16(chunk_bounds+6*i), y = (i16)r16(chunk_bounds+6*i+2);
     return x*cz_map_view.sine + y*cz_map_view.cosine;
 }
 static void order_buildings(void) {
     building_count = drawn_count = 0;
-    for (unsigned i=0; i<ENTRY_COUNT; ++i) {
+    for (unsigned i=0; i<pack->entries; ++i) {
         if (!selected[i] || idx[32*i+8]!=7) continue;
         unsigned j=building_count++;
         int depth=view_depth(i);
@@ -299,7 +303,7 @@ static bool draw_stream(bool city) {
                 return false;
             used_v3d = city;
         }
-        unsigned limit = pass == 7 ? building_count : ENTRY_COUNT;
+        unsigned limit = pass == 7 ? building_count : pack->entries;
         for (unsigned slot = 0; slot < limit; slot++) {
             unsigned i = pass == 7 ? building_order[slot] : slot;
             if (!selected[i] || !(draw_passes[i] & (1u << (pass - 1))))
@@ -335,7 +339,7 @@ static bool draw_stream(bool city) {
                 }
                 if (pass == 7) {
                     unsigned before = building_triangles;
-                    int vx = (int)r32(a + 8) - SDX, vy = (int)r32(a + 12) - SDY;
+                    int vx = (int)r32(a + 8) - pack->x, vy = (int)r32(a + 12) - pack->y;
                     unsigned nv = r16(a + 16), nt = r16(a + 18);
                     if (nv > 2048)
                         return false;

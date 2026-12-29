@@ -11,6 +11,19 @@ ${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined \
     -Iinclude -Idrivers/vc tests/host/maps/qpu_verify.c apps/maps/view.c -lm -o build/maps-host/qpu_verify
 build/maps-host/qpu_verify ${CZ_MAPS_BOXES:+"$CZ_MAPS_BOXES"} ${CZ_MAPS_STREETS:+"$CZ_MAPS_STREETS"} ${CZ_MAPS_NORTH:+"$CZ_MAPS_NORTH"}
 ${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined \
-    -DCZ_MAP_SD_TRIAL -Iinclude -Iapps/maps tests/host/maps/buildings_verify.c tests/host/maps/gl_verify.c apps/maps/buildings.c apps/maps/map_gl.c -lm \
+    -Iinclude -Iapps/maps tests/host/maps/buildings_verify.c tests/host/maps/gl_verify.c apps/maps/buildings.c apps/maps/map_gl.c -lm \
     -o build/maps-host/buildings_verify
 build/maps-host/buildings_verify
+${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+    -Iinclude -Iapps/maps tests/host/maps/gnss_verify.c apps/maps/nmea.c -lm -o build/maps-host/gnss_verify
+build/maps-host/gnss_verify
+# Retain just the fix handler and its dependencies from the UI translation unit.
+case $(uname) in
+    Darwin) discard=-Wl,-dead_strip ;;
+    *) discard=-Wl,--gc-sections ;;
+esac
+${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+    -ffunction-sections -fdata-sections "$discard" -Iinclude -Iapps/maps tests/host/maps/switch_verify.c \
+    apps/maps/nmea.c apps/maps/nav.c apps/maps/atlas.c apps/maps/replay.c apps/maps/routing.c \
+    -lm -o build/maps-host/switch_verify
+build/maps-host/switch_verify

@@ -17,21 +17,10 @@
 typedef struct { u8 *data; size_t size; } layer_t;
 static layer_t streets, skyline, graph;
 static bool tiled;
-const char *cz_map_projection(bool explain)
-{
-    if (explain) cz_ui_toast("CPU coordinates / GL drawing",1000);
-    return "CPU";
-}
 static bool drawing_v3d, failed_v3d, used_v3d;
-static bool gpu_roads, replay_roads;
-
-bool cz_map_gpu_roads(void) { return gpu_roads; }
-
-void cz_map_toggle_roads(void)
-{
-    gpu_roads=!gpu_roads && buildings_begin();
-    cz_ui_toast(gpu_roads ? "Roads: GL" : "Roads: CPU",1000);
-}
+/* Road rendering starts on GL, even when the first map is Sapporo.
+ * A failed layer is replayed on the CPU until the map is reopened. */
+static bool gpu_roads = true, replay_roads;
 
 static void finish_roads(void)
 {
@@ -41,8 +30,6 @@ static void finish_roads(void)
         cz_ui_toast("Roads reverted to CPU",1500);
     }
 }
-
-bool cz_map_has_gl(void) { return used_v3d; }
 
 bool cz_map_has_tiles(void) { return tiled; }
 bool cz_map_has_graph(void) { return graph.data != NULL; }
@@ -65,19 +52,43 @@ static bool load(layer_t *layer, const char *path, bool buildings)
     return true;
 }
 
-#ifdef CZ_MAP_SD_TRIAL
 #include "sd_city.inc"
-#endif
+
+static bool open_pack(int i)
+{
+    pack=&packs[i];
+    if (!mount_stream()) return false;
+    if (pack->trip_size && (!tokyo_origin() || !load(&streets,pack_path("trip.bin"),false) ||
+        streets.size!=pack->trip_size || crc(streets.data,streets.size)!=pack->trip_crc)) {
+        cz_map_close_city();
+        return false;
+    }
+    active=i;
+    gpu_roads=true;
+    if (tokyo_origin()) load(&graph,cz_map_optional("graph.bin","/sd/maps/graph.bin"),false);
+    return true;
+}
+
+bool cz_map_switch_pack(int i)
+{
+    if (i<0 || i>=pack_count) return false;
+    if (i==active) return true;
+    int previous=active;
+    cz_map_close_city();
+    if (open_pack(i)) return true;
+    if (previous<0 || !open_pack(previous)) cz_map_open_city();
+    return false;
+}
 
 bool cz_map_open_city(void)
 {
-#ifdef CZ_MAP_SD_TRIAL
-    if (mount_stream() && load(&streets, CITY_PATH("trip.bin"), false)) {
-        gpu_roads=true;
-        return true;
-    }
-    close_stream();
-#endif
+    init_crc();
+    discover();
+    for (int pass=0; pass<2; ++pass)
+        for (int i=0;i<pack_count;i++) {
+            pack=&packs[i];
+            if (tokyo_origin()==(pass==0) && open_pack(i)) return true;
+        }
     tiled = cz_map_tiles_open();
     if (tiled && !load(&streets, "/sd/maps/trip.bin", false)) {
         cz_map_tiles_close();
@@ -90,10 +101,8 @@ bool cz_map_open_city(void)
 
 void cz_map_close_city(void)
 {
-#ifdef CZ_MAP_SD_TRIAL
     close_stream();
-#endif
-    gpu_roads=false;
+    gpu_roads=true;
     buildings_close();
     drawing_v3d = failed_v3d = used_v3d = false;
     cz_map_tiles_close();
@@ -246,9 +255,8 @@ void cz_map_remote_city(u8 *data, size_t size)
     }
 }
 
-void cz_map_city(bool buildings, bool cpu_only)
+void cz_map_city(bool buildings)
 {
-#ifdef CZ_MAP_SD_TRIAL
     if (city_file) {
         clear_map();
         if (!draw_stream(buildings)) {
@@ -259,7 +267,6 @@ void cz_map_city(bool buildings, bool cpu_only)
         }
         return;
     }
-#endif
     MP_START(t_city);
     clear_map();
     label_pass = false;
@@ -281,7 +288,7 @@ void cz_map_city(bool buildings, bool cpu_only)
     if (!tiled) render(streets);
     finish_roads();
     if (replay_roads) {
-        cz_map_city(buildings, cpu_only);
+        cz_map_city(buildings);
         return;
     }
     used_v3d = false;
@@ -290,14 +297,15 @@ void cz_map_city(bool buildings, bool cpu_only)
 #if defined(CZ_MAP_BENCH) && defined(CZ_V3D_STALL_BENCH)
         u32 nested = map_profile ? map_profile->us[MP_SUBMIT]+map_profile->us[MP_BLIT]+map_profile->us[MP_YIELD] : 0;
 #endif
-        drawing_v3d = !cpu_only && !failed_v3d && buildings_begin();
+        drawing_v3d = !failed_v3d && buildings_begin();
         render(skyline);
         if (drawing_v3d) {
             flush_faces();
             drawing_v3d = false;
             if (failed_v3d) {
                 /* Discard the whole partial overlay before replaying on CPU. */
-                cz_map_city(buildings,true);
+                buildings_close();
+                cz_map_city(buildings);
                 return;
             }
             used_v3d = true;
@@ -388,7 +396,7 @@ static int mapbench(cz_tty_t *tty,int argc,char **argv)
         if (sample) cz_v3d_stall_begin(stats,128,NULL);
         if (lcd && !plain) map_profile = &profile;
         u64 start=cz_time_us();
-        if (!lcd || city) cz_map_city(i&1,false);
+        if (!lcd || city) cz_map_city(i&1);
         else map_profile_draw(still || (i&1), k);
         unsigned us=cz_time_us()-start;
         map_profile = NULL;

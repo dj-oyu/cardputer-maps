@@ -161,7 +161,7 @@ static cz_map_pixel_t screen(int x, int y)
     return (cz_map_pixel_t){160+100*dx/v.scale,88-100*dy/v.scale};
 }
 
-static void atlas(const cz_map_nav_t *nav)
+static void atlas(const cz_map_nav_t *nav, bool gps, bool browse)
 {
     cz_gfx_fill_rect(0,34,320,106,SEA);
     cz_map_pixel_t p[128];
@@ -169,6 +169,9 @@ static void atlas(const cz_map_nav_t *nav)
     int used = 0;
     unsigned iteration = 0;
     cz_map_pixel_t fix = screen(3403+nav->position.east/100,-354+nav->position.north/100);
+    if (gps && nav->gnss.valid)
+        fix=screen((int)(((i64)nav->gnss.lon_e7-1360000000)*904/10000000),
+                   (int)(((i64)nav->gnss.lat_e7-360000000)*1110/10000000));
     for (size_t off=12; off<size;) {
         if (++iteration%128==0) cz_yield();
         const u8 *r=data+off;
@@ -205,13 +208,13 @@ static void atlas(const cz_map_nav_t *nav)
         for (int i=1; i<n; ++i)
             cz_gfx_line(p[i-1].x,p[i-1].y,p[i].x,p[i].y,c);
     }
-    if (cz_map_tokyo() && fix.x>=0 && fix.x<320 && fix.y>=34 && fix.y<140) {
+    if ((gps ? nav->gnss.valid : !browse && cz_map_tokyo()) && fix.x>=0 && fix.x<320 && fix.y>=34 && fix.y<140) {
         cz_gfx_circle(fix.x,fix.y,5,CZ_WHITE,true);
-        cz_gfx_circle(fix.x,fix.y,4,cz_map_live(nav)?CZ_RGB(31,81,209):CZ_RED,true);
+        cz_gfx_circle(fix.x,fix.y,4,(gps || cz_map_live(nav))?CZ_RGB(31,81,209):CZ_RED,true);
     }
 }
 
-void cz_map_region_draw(const cz_map_nav_t *nav)
+void cz_map_region_draw(const cz_map_nav_t *nav, bool gps, bool browse)
 {
     cz_rect_t old, map={0,34,320,140};
     cz_gfx_get_clip(&old);
@@ -221,13 +224,19 @@ void cz_map_region_draw(const cz_map_nav_t *nav)
         cz_map_camera((cz_map_point_t){v.x,v.y},v.scale,0);
         cz_map_remote_city(data,size);
         draw_plan();
+        cz_map_point_t pos;
+        if (gps && nav->gnss.valid && cz_map_grid_project(&cap_sapporo_grid,nav->gnss.lat_e7,nav->gnss.lon_e7,&pos)) {
+            cz_map_pixel_t q=cz_map_pixel(pos.east,pos.north);
+            cz_gfx_circle(q.x,q.y,6,CZ_WHITE,true);
+            cz_gfx_circle(q.x,q.y,4,CZ_RGB(31,81,209),true);
+        }
         if (selected) {
             cz_map_pixel_t q=cz_map_pixel(pin.east,pin.north);
             cz_gfx_circle(q.x,q.y,6,CZ_WHITE,true);
             cz_gfx_circle(q.x,q.y,4,CZ_RED,true);
         }
         cz_gfx_text_right(318,131,"(c) OpenStreetMap contributors",&cz_font_5x7,CZ_WHITE,INK);
-    } else atlas(nav);
+    } else atlas(nav,gps,browse);
     char buf[58];
     if (cz_map_sapporo()) snprintf(buf,sizeof buf,"%d m",v.scale*40);
     else snprintf(buf,sizeof buf,"%d km",v.scale*40/1000);
@@ -237,10 +246,10 @@ void cz_map_region_draw(const cz_map_nav_t *nav)
     cz_gfx_set_clip(&old);
     cz_gfx_fill_rect(0,CZ_UI_APP_Y,320,34-CZ_UI_APP_Y,INK);
     cz_gfx_text(6,15,names[area],&cz_font_8x16,MINT,INK);
-    if (cz_map_sapporo()) cz_gfx_text(82,19,cz_map_projection(false),&cz_font_6x8,MINT,INK);
-    if (cz_map_sapporo() && cz_map_gpu_roads()) cz_gfx_text(115,19,"GL",&cz_font_6x8,MINT,INK);
     if (area==MAP_JAPAN) cz_gfx_text(65,19,"N 39 deg right",&cz_font_6x8,CZ_WHITE,INK);
-    snprintf(buf,sizeof buf,"SIM %s %02u:%02u",!cz_map_tokyo() ? "DEMO" :
+    if (gps) snprintf(buf,sizeof buf,"%s",nav->gnss.valid?"GPS FIX":"GPS NO FIX");
+    else if (browse) snprintf(buf,sizeof buf,"OFFLINE");
+    else snprintf(buf,sizeof buf,"SIM %s %02u:%02u",!cz_map_tokyo() ? "DEMO" :
              cz_map_live(nav) ? "Tokyo" : "Lost",nav->second/60,nav->second%60);
     cz_gfx_text_right(314,15,buf,&cz_font_8x16,CZ_WHITE,INK);
     cz_gfx_fill_rect(0,140,320,30,INK);
@@ -269,11 +278,6 @@ void cz_map_region_key(int key, int backend)
     if (area<0) return;
     camera_t *v=&cameras[area];
     if (cz_map_sapporo()) {
-        if (key==CZ_KEY_4) { cz_map_toggle_roads(); return; }
-        if (key==CZ_KEY_Q) {
-            cz_map_projection(true);
-            return;
-        }
         if (key==CZ_KEY_Y) {
             cz_map_point_t p=selected ? pin : (cz_map_point_t){v->x,v->y};
             if (cz_map_saved(true,selected,p,&pin)) {

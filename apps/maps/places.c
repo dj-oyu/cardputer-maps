@@ -1,3 +1,4 @@
+#include "tokyo.h"
 #include "places.h"
 #include <string.h>
 #ifndef CZ_MAP_PLACES_HOST
@@ -131,7 +132,7 @@ static float *nearby(const u8 *data, size_t size, cz_map_point_t origin, int bac
 
 bool cz_map_choose(cz_map_point_t origin, cz_map_point_t *selected, int backend)
 {
-    const char *path = cz_map_sapporo() ? "/sd/maps/jp/places.bin" : "/sd/maps/places.bin";
+    const char *path = cz_map_sapporo() ? "/sd/maps/jp/places.bin" : cz_map_optional("places.bin","/sd/maps/places.bin");
     char *data = NULL;
     size_t size = 0;
     if (cz_map_tokyo() || cz_map_sapporo()) {

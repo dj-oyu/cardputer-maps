@@ -1,4 +1,3 @@
-#ifdef CZ_MAP_SD_TRIAL
 #include "sd_stream.h"
 #include <cz/kernel.h>
 #include <cz/mem.h>
@@ -339,4 +338,3 @@ void sd_stream_stats(sd_stream_stats_t *out)
 {
     if (out) *out = s.stats;
 }
-#endif

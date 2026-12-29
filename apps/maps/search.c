@@ -1,3 +1,4 @@
+#include "tokyo.h"
 #include "search.h"
 #include <cz/kernel.h>
 #include <cz/mem.h>
@@ -15,7 +16,7 @@ void cz_map_search_close(cz_map_search_t *s)
 
 bool cz_map_search_open(cz_map_search_t *s, const u8 *places, size_t bytes, bool sapporo)
 {
-    const char *path = sapporo ? "/sd/maps/jp/vectors.bin" : "/sd/maps/vectors.bin";
+    const char *path = sapporo ? "/sd/maps/jp/vectors.bin" : cz_map_optional("vectors.bin","/sd/maps/vectors.bin");
     cz_stat_t st;
     size_t n;
     if (cz_stat(path,&st) < 0 || st.size > 1024*1024 ||

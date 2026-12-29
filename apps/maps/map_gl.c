@@ -106,7 +106,6 @@ bool map_gl_quad(const map_corner_t p[4], u8 r, u8 g, u8 b)
     return true;
 }
 
-#ifdef CZ_MAP_SD_TRIAL
 /* Each B3D2 face stores three little-endian u16 indices and one shade.
  * The client array stays valid until all faces of this mesh have been read. */
 bool map_mesh(const cz_map_pixel_t *p, const u8 *faces, unsigned count)
@@ -120,8 +119,7 @@ bool map_mesh(const cz_map_pixel_t *p, const u8 *faces, unsigned count)
     }
     return true;
 }
-#endif
 
-#if defined(CZ_MAP_LANDMARK_BENCH) && defined(CZ_MAP_BENCH) && defined(CZ_V3D_STALL_BENCH) && defined(CZ_MAP_SD_TRIAL)
+#if defined(CZ_MAP_LANDMARK_BENCH) && defined(CZ_MAP_BENCH) && defined(CZ_V3D_STALL_BENCH)
 #include "landmark_bench.inc"
 #endif

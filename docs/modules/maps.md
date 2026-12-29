@@ -1,26 +1,48 @@
 # Maps
 
-Launch with `app maps`. See [controls](../USAGE.md#maps). The receiver is always
-simulated. The CPU draws the base map. On hardware, the road and PLATEAU GPU layers use OpenGL.
+Launch with `app maps`. See [controls](../USAGE.md#maps). Maps reads
+[CMP1 packs](maps-cmp1.md) from `/sd/maps/packs/` on startup. It tries
+Tokyo-origin packs first, then other local packs, then the legacy preview.
+Press A in the local view to select an installed city. A pack change resets
+the camera and navigation state. Keep the Tokyo search and routing files
+with their own city data. The regional atlas is a separate overview.
+
+## Location
+
+Press G in the local Tokyo or installed city view to enable or disable the
+Cap LoRa receiver. Reception uses the CardputerOS hardware UART and I/O
+expander. The standalone SDK and emulator do not supply a physical fix.
+Maps enables the accessory rail if needed and restores it on close.
+The radio transmitter is not used. The app keeps fixes in memory only.
+
+A receiver sending NMEA reports can wait for a fix indefinitely. Eight
+seconds without reports normally ends reception. This timeout is distinct
+from losing a position while reports continue. The app distinguishes
+NO FIX, FIX LOST and OUTSIDE. A fresh fix outside the current area can
+switch to another compatible pack while following. Panning suspends
+following until Enter. A manual selection is also possible with A.
+A large HDOP warns of poor geometry. Heading and speed need fresh RMC
+reports. Satellite count and HDOP need fresh GGA reports.
+
+## Rendering
+
+Roads start on GL and 3 toggles the building overlay. The CPU draws the
+base map. On hardware, the road and PLATEAU GPU layers use OpenGL.
 The application converts map coordinates to screen pixels on CPU. One
 GLSL program handles both layers. Its vertex shader applies the top-down
 320 × 106 orthographic matrix, and its fragment shader writes opaque RGB.
 Each road quad uses four floating-point positions with six indices. Each
-Tokyo SD trial building uses an integer position array and the original
+streamed building uses an integer position array and the original
 B3D2 face indices. Both use `glVertexAttribPointer`, `glVertexAttrib4Nub`
 and `glDrawElements` with client memory. These calls require an OS with
 client arrays for linked programs in GL layers. Road
 widths and square caps are expressed in pixels. The kernel GL API handles
 vertex storage, clipping, submission and transparent-black composition
-through `cz_gl_create_layer` and `cz_gl_present_layer`. The Tokyo SD trial
+through `cz_gl_create_layer` and `cz_gl_present_layer`. The city reader
 composites roads and buildings together, then draws labels. SD page caching
 and detail selection depend on map content and remain in Maps.
-The regional preview uses opaque GL roofs in painter order. CPU mode
-draws translucent roofs and outlines. If a GL layer fails in that preview,
-Maps redraws it on CPU. The separate SD trial reports a missing tile.
-
-There is no UART, radio, internet access or
-real location logging in the app.
+The regional preview can fall back to CPU drawing if its GL layer fails.
+Streaming errors are reported rather than drawing unchecked geometry.
 
 ## Planning a walk
 
@@ -93,7 +115,7 @@ extracts, converted files, screenshots and local images under ignored
 
 ## Data flow
 
-The local map spans 1,400 by 1,060 metres. The converter selects connected
+The legacy Tokyo preview spans 1,400 by 1,060 metres. The converter selects connected
 surface footways from Marunouchi Central Exit towards Kokyo Gaien, simplifies
 the path and exports it with the street geometry. This is a test route.
 The [replay](maps-replay.md) emits one pair of [NMEA sentences](maps-nmea.md)
@@ -115,8 +137,8 @@ Course up holds the last moving course while stopped or stale. Pan uses
 the inverse rotation. The initial place overview fits the destination and
 walk when possible within the four available scales. Routes are recomputed
 at each playback update with a fresh fix. These routes are experimental.
-Press P to replace the simulated trip with a selected walk. Q explains
-the CPU coordinate transform. The [geometry benchmark](maps-qpu.md)
+Press P to replace the simulated trip with a selected walk.
+The [geometry benchmark](maps-qpu.md)
 runs independently of the renderer.
 
 ## Vector search and benchmark
@@ -173,6 +195,7 @@ same effective count. QEMU runs the NEON check and reports QPU unavailable.
 ## Verification
 
 ```sh
+python3 -B tools/maps/test_pack.py
 python3 -B tools/maps/test_tiles.py
 python3 -B tools/maps/test_vectors.py
 sh tests/host/maps/run.sh build/maps/tokyo.bin build/maps/graph.bin build/maps/places.bin build/maps/vectors.bin
@@ -183,7 +206,7 @@ CZ_MAPS_TEST_IMAGE=build/maps/local.img python3 tests/integration/run_all.py \
 The local image test is opt-in. It exercises rotation, the overlay,
 place selection, saved places and route simulation. Set CZ_MAPS_JAPAN=1
 with a freshly prepared Japan image to include Sapporo route planning. The ordinary UI test uses synthetic data for signal loss,
-recovery, zoom, pan and pin placement. Physical GNSS input and Sapporo GPU timings remain untested.
+recovery, zoom, pan and pin placement. An outdoor GNSS fix and Sapporo GPU timings require hardware checks.
 
 ## Rendering benchmark
 

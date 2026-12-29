@@ -1,15 +1,17 @@
-#ifdef CZ_MAP_SD_TRIAL
 #include "cap_gnss.h"
-#include "nmea.h"
+#ifndef CZ_MAP_CAP_HOST
+#include <cz/kernel.h>
+#include <cz/tty.h>
+#if __has_include(<cz/board_ioe.h>) && __has_include(<cz/services.h>)
+#define MAP_CAP_IO 1
 #include <cz/board.h>
 #include <cz/board_ioe.h>
-#include <cz/kernel.h>
 #include <cz/services.h>
-#include <cz/tty.h>
-#include <math.h>
+#endif
+#endif
 #include <string.h>
 
-/* RX on GPIO15, 115200 8N1. The trial console routes bytes here with
+/* RX on GPIO15, 115200 8N1. The console routes bytes here with
  * IRQs masked. Only complete reports are published. Timestamp at receipt
  * so a delayed map redraw cannot turn an old report into a fresh fix. */
 enum { SLOTS = 64 };
@@ -22,7 +24,11 @@ static sentence_t queue[SLOTS];
 static volatile unsigned head, tail, received, dropped;
 static unsigned partial;
 static volatile bool capture;
-static bool owned, powered_here, restore_error;
+static bool restore_error;
+static u64 opened_ms, report_ms, resume_ms;
+#ifdef MAP_CAP_IO
+static bool owned, powered_here;
+#endif
 static unsigned valid, rmc, gga, fixes;
 static cz_map_gnss_t receiver;
 
@@ -75,6 +81,7 @@ static void consume(const sentence_t *s)
     if (!is_rmc && memcmp(p + 3, "GGA,", 4)) return;
     for (unsigned j = 0; j < n; ++j) cz_map_feed(&receiver, p[j], s->ms);
     if (!cz_map_feed(&receiver, '\n', s->ms)) return;
+    report_ms = s->ms;
     if (is_rmc) ++rmc;
     else ++gga;
     if (receiver.valid) ++fixes;
@@ -85,16 +92,25 @@ static void drain(void)
     /* Single core, cooperative threads. Producer cannot reuse our slot
      * until tail advances. Bound each pass even during sustained input. */
     unsigned end = head;
+    bool full = end - tail == SLOTS;
     while (tail != end) {
         sentence_t *s = &queue[tail % SLOTS];
         consume(s);
         memset(s, 0, sizeof *s);
         ++tail;
     }
+    /* A long modal dialog may fill the IRQ queue. Allow the next live
+     * cycle through before classifying the receiver as disconnected.
+     * Never retimestamp the old fixes themselves. */
+    if (full && (rmc || gga)) resume_ms = cz_time_ms();
 }
 
 bool cap_gnss_open(void)
 {
+#ifndef MAP_CAP_IO
+    /* Standalone SDK has no IO expander. The OS build supplies the driver. */
+    return false;
+#else
     if (owned || cz_platform() != CZ_PLATFORM_HW) return false;
     owned = true;
     cz_ioe_state_t st;
@@ -112,8 +128,10 @@ bool cap_gnss_open(void)
     valid = rmc = gga = fixes = 0;
     restore_error = false;
     received = dropped = head = tail = partial = 0;
+    opened_ms = report_ms = resume_ms = cz_time_ms();
     capture = true;
     return true;
+#endif
 }
 
 void cap_gnss_close(void)
@@ -123,34 +141,52 @@ void cap_gnss_close(void)
     drain();
     memset(queue, 0, sizeof queue);
     memset(&receiver, 0, sizeof receiver);
+#ifdef MAP_CAP_IO
     if (powered_here && cz_ioe_gpio_write(CZ_IOE_EXT_5V_OUT, false))
         restore_error = cz_ioe_gpio_write(CZ_IOE_EXT_5V_OUT, false) != 0;
     powered_here = owned = false;
+#endif
+}
+
+unsigned cap_gnss_read(cz_map_gnss_t *fix, cz_map_point_t *point, const cz_map_grid_t *grid)
+{
+    if (fix) memset(fix, 0, sizeof *fix);
+    if (!capture) return CAP_OFF;
+    drain();
+    u64 now = cz_time_ms();
+    /* A powered receiver may have no satellites for several minutes. Keep
+     * waiting while it is reporting, even if every report has no fix. */
+    if (now - (rmc || gga ? report_ms : opened_ms) >= 8000 &&
+        now - resume_ms >= 3000) return CAP_NO_DEVICE;
+    if (!cz_map_fresh(&receiver, now)) return fixes ? CAP_LOST : CAP_NO_FIX;
+    if (fix) {
+        *fix = receiver;
+        /* The two report streams can stop independently. Never keep an
+         * old heading alive just because a new GGA position arrived. */
+        if (now - fix->rmc_ms >= 3000) {
+            fix->course_valid = false;
+            fix->course_deg = fix->speed_dkph = 0;
+        }
+        if (now - fix->gga_ms >= 3000) {
+            fix->quality = fix->hdop10 = fix->sats = 0;
+            fix->alt_m = 0;
+        }
+    }
+    return cz_map_grid_project(grid, receiver.lat_e7, receiver.lon_e7, point)
+        ? CAP_INSIDE : CAP_OUTSIDE;
 }
 
 static unsigned status(cz_map_point_t *out)
 {
-    if (!capture) return CAP_OFF;
-    drain();
-    if (!cz_map_fresh(&receiver, cz_time_ms())) return CAP_NO_FIX;
-    /* Local second-order expansion of the converter's Zone IX projection
-     * around the Tokyo origin, including grid convergence. Offsets account
-     * for rounding the pack origin to eighths of a metre. Use this only
-     * within the trial area. Subtract in double to avoid signed overflow. */
-    double x = (receiver.lon_e7 - 1397640000.0) / 1e7;
-    double y = (receiver.lat_e7 - 356812000.0) / 1e7;
-    if (x < -0.01 || x > 0.04 || y < -0.006 || y > 0.006) return CAP_OUTSIDE;
-    int e = (int)round(-0.03522 + 90516.14726*x + 78.30490*y - 1129.39923*x*y
-                       - 0.30828*x*x + 0.95814*y*y);
-    int n = (int)round(-0.03651 - 63.88794*x + 110942.03285*y - 0.75569*x*y
-                       + 460.731*x*x + 9.23158*y*y);
-    if (e < -700 || e > 3100 || n < -530 || n > 530) return CAP_OUTSIDE;
-    if (out) *out = (cz_map_point_t){e, n};
-    return CAP_INSIDE;
+    return cap_gnss_read(NULL, out, &cap_station_grid);
 }
 
 bool cap_gnss_poll(cz_map_point_t *point) { return status(point) == CAP_INSIDE; }
-bool cap_has_fix(void) { return status(NULL) >= CAP_OUTSIDE; }
+bool cap_has_fix(void)
+{
+    unsigned state = status(NULL);
+    return state == CAP_INSIDE || state == CAP_OUTSIDE;
+}
 bool cap_power_error(void) { return restore_error; }
 
 void cap_stats(unsigned v[6])
@@ -171,6 +207,7 @@ void cap_gnss_stats(unsigned v[8])
     v[7] = restore_error;
 }
 
+#ifndef CZ_MAP_CAP_HOST
 static int capstat(cz_tty_t *tty, int argc, char **argv)
 {
     bool test = argc == 2 && !strcmp(argv[1], "test");

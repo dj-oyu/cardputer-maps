@@ -1,0 +1,55 @@
+/* Exercise the real navigation loop's fix handler with mock mount and receiver. */
+#include <assert.h>
+#include <cz/ui.h>
+#undef CZ_APP
+#define CZ_APP(id, ...)
+#include "../../../apps/maps/maps.c"
+
+static int current;
+static bool offline;
+static cz_map_gnss_t sample;
+int cz_map_pack_active(void) { return current; }
+int cz_map_pack_count(void) { return 2; }
+const cz_map_grid_t *cz_map_grid(int i) { return i ? &cap_sapporo_grid : &cap_station_grid; }
+bool cz_map_switch_pack(int i)
+{
+    if (offline) return false;
+    current=i;
+    return true;
+}
+bool cz_map_region_active(void) { return false; }
+void cz_ui_toast(const char *s,int t) { (void)s; (void)t; }
+bool cap_power_error(void) { return false; }
+void cap_gnss_close(void) {}
+unsigned cap_gnss_read(cz_map_gnss_t *f, cz_map_point_t *p, const cz_map_grid_t *g)
+{
+    *f=sample;
+    if (!f->valid) return CAP_LOST;
+    return cz_map_grid_project(g,f->lat_e7,f->lon_e7,p) ? CAP_INSIDE : CAP_OUTSIDE;
+}
+
+int main(void)
+{
+    (void)maps_main;
+    receiving=true;
+    reset_view();
+    sample=(cz_map_gnss_t){.lat_e7=356812000,.lon_e7=1397640000,.valid=true};
+    assert(read_fix() && current==0 && live_position());
+    nav.follow=false;
+    sample.lat_e7=430686000;
+    sample.lon_e7=1413509000;
+    assert(read_fix() && current==0 && !live_position());
+    nav.follow=true;
+    offline=true;
+    read_fix();
+    assert(current==0 && !live_position());
+    offline=false;
+    assert(read_fix() && current==1 && live_position());
+    assert(nav.center.east==0 && nav.center.north==0);
+    sample.valid=false;
+    assert(read_fix() && !live_position());
+    sample=(cz_map_gnss_t){.lat_e7=356780000,.lon_e7=1397620000,.valid=true};
+    assert(read_fix() && current==0 && live_position());
+    assert(nav.center.east==-181 && nav.center.north==-355);
+    puts("Maps follow, pan, failed mount, loss and return passed");
+}

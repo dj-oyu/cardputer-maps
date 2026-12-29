@@ -1,5 +1,10 @@
 # Tokyo SD trial converter
 
+For current firmware, use [CMP1 packs](../../../docs/modules/maps-cmp1.md).
+After generating the four files, run `python3 -B tools/maps/pack.py build "$DEST" build/tokyo-1 --id tokyo`.
+The header generation, fixed SD paths and paired builds below document
+historical experiments only. The device now discovers packs at runtime.
+
 Private, local PC experiment. Keep XML, meshes, trial seeds and generated
 files under ignored build directories. No networking runs on the device.
 Street data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)

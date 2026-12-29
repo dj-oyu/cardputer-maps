@@ -5,7 +5,10 @@ import argparse
 import struct
 import zlib
 
-from pack_tokyo import BOUNDS, ENTRY, N, OX, OY
+if __package__:
+    from .pack_tokyo import BOUNDS, ENTRY, N
+else:
+    from pack_tokyo import BOUNDS, ENTRY, N
 
 
 def check(ok, reason):
@@ -91,4 +94,3 @@ if __name__=="__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("directory",type=Path)
     audit(p.parse_args().directory)
-

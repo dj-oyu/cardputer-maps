@@ -1,5 +1,8 @@
 # Offline SD pack proposal (revision 2, experimental)
 
+The installed streaming reader uses [CMP1 version 1](maps-cmp1.md).
+The v2 catalogue design below is a separate proposal.
+
 Design for the PC converter and a future Maps reader. The current [CZT1 reader](maps-tiles.md)
 and [region preview](maps-regions.md) remain the working formats. This proposal does not
 change the app, trigger downloads, or require network access on the device. Keep source

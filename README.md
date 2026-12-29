@@ -12,7 +12,7 @@ station areas. Both cities support place search, saved destinations and
 walking directions. Tokyo also has route simulation and optional PLATEAU
 building boxes. The
 formats are experimental. Coverage and [limits](docs/modules/maps-regions.md)
-vary by area. The receiver is simulated even on the physical device.
+vary by area.
 
 ## Build the module
 
@@ -30,14 +30,16 @@ that tree with its normal strict kernel build. Use the OS headers there.
 The subset of MIT-licensed headers here supports independent compilation
 and host tests. No OS binary or firmware is included.
 
-On the regional preview, press **3** to cycle buildings through GL, CPU and
-hidden, and **4** to toggle GL roads. Roads start on CPU. The Tokyo SD
-trial draws roads and buildings in one GL layer. Both require CardputerOS
-with `cz_gl_create_layer` and `cz_gl_present_layer` for GL rendering.
-**Q** explains the CPU coordinate transform and GL drawing. The separate
-`mapgeom` benchmark compares CPU, NEON and QPU geometry. Vector search
-defaults to NEON and retains its independent **V** selector. The QEMU
-integration script belongs in the OS tests/integration directory.
+Prepare [CMP1 city packs](docs/modules/maps-cmp1.md) on a PC and install
+them under /maps/packs/ on the card. Close Maps before installing,
+updating or removing packs. Reopen Maps to rescan. Use **A** to select
+a pack and **G** to switch between Cap LoRa GNSS and simulation.
+Search and walking directions remain available in Tokyo during reception.
+Directions from your position require a fix inside the map.
+Use an OS that isolates GPIO15 receiver traffic from the shell.
+
+Roads and buildings use GL by default. **3** toggles buildings.
+Vector search defaults to NEON. **V** selects the backend.
 See [Tokyo hardware measurements](docs/modules/maps.md#rendering-benchmark).
 
 ## Prepare local data

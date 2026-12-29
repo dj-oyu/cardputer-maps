@@ -1,5 +1,4 @@
 #pragma once
-#ifdef CZ_MAP_SD_TRIAL
 #include <cz/vfs.h>
 
 /* Single renderer. The caller retains the open, page-aligned payload file,
@@ -31,4 +30,3 @@ bool sd_stream_prepare(void);
 const u8 *sd_stream_data(u32 offset, u32 length);
 void sd_stream_drain(void);
 void sd_stream_stats(sd_stream_stats_t *out);  /* cumulative since open */
-#endif

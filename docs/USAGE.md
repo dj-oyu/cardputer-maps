@@ -1,26 +1,34 @@
 ## Maps
 
-Open **Maps** or run `app maps`. The **SIM** badge identifies the built-in
-receiver simulation. The default town is fictional. Blue marks the
-planned route and teal shows received fixes. The small stem indicates heading.
-E and N are metres from the map origin. The default view is north up.
+Open **Maps** or run `app maps`. Install a [city pack](modules/maps-cmp1.md)
+on a PC, then reopen Maps. The app tries installed packs first, then the
+[Tokyo preview](modules/maps.md#private-tokyo-test-image). Without local
+data it opens the fictional town. Roads start on GL. **3** shows or hides
+buildings where available. Arrows pan, **I/O** zoom and **Enter** follows
+your position again.
 
-For Tokyo Station, follow the [local setup](modules/maps.md#private-tokyo-test-image).
-The private SD image uses OpenStreetMap streets with a simulated walk towards
-Kokyo Gaien. Press **3** to cycle through approximate PLATEAU building boxes
-when loaded. The sequence is GPU (Tokyo GL), Tokyo CPU, then off.
-**Q** in Tokyo or Sapporo shows a short explanation of CPU coordinate
-projection and GL drawing. Run `mapgeom` separately to compare projection
-backends. **4** toggles GL road triangles in either city. G in Tokyo and
-GL in Sapporo indicate GL roads. Road drawing starts on CPU in the
-regional preview. The separate Tokyo SD trial uses GL for both layers.
+* **A** in the local view selects an installed city pack. A change resets
+  the view and pin. **MAP** means offline browsing. **SIM** means the
+  virtual receiver is active. The Tokyo simulation walks towards Kokyo Gaien.
+* **G** in a city pack or the Tokyo preview starts or stops the Cap LoRa
+  receiver. **GPS** identifies live reception. **NO FIX** means no current
+  position yet, **FIX LOST** means a previously available position went
+  stale and **OUTSIDE** means the fix lies beyond the map. **LOW ACCURACY**
+  warns of poor satellite geometry. A connected receiver may need time
+  outdoors. If no reports arrive, reception stops automatically.
+* In **FOLLOW**, leaving the current area with a live fix can open another
+  installed pack covering the new location. In **PAN**, the selected map
+  stays open. Search and walking directions remain available with matching
+  Tokyo data. Simulation controls are disabled while receiving or browsing.
+  Non-Tokyo CMP1 packs currently support map display and GNSS without
+  search or routing.
 
 * **M** opens the [regional atlas](modules/maps-regions.md) when installed.
   **J**, **K** and **B** jump to Japan, Kanto and Hokkaido. **S** from the
   overview opens Sapporo Station. Press **S** again for nearby places.
   In Sapporo, **A** sets the start at the crosshair. **W** sets or clears
   a destination and **D** fits the walk. The default start is the station.
-  **Enter** returns to the Tokyo fix, **Esc** restores the previous local view.
+  **Enter** returns to the local view, **Esc** restores the previous local view.
 * **Y** opens saved places in either city. Save the destination or, with
   no pin, the map centre. Enter a name, then select a saved item to use
   it as a destination or remove it. These files stay on the SD card.
@@ -31,7 +39,6 @@ regional preview. The separate Tokyo SD trial uses GL for both layers.
   from its first mapped point to its last. This resets the trail. **R**
   restores the original Tokyo walk. Changing the pin changes directions
   while the simulation continues until you press **P** again or reset.
-* Pan with the arrows, zoom in/out with **I/O** and press **Enter** to follow again.
 * **U** switches between north up and course up (H-UP). The red dot on the
   compass points north. Panning follows the screen axes in either mode.
 * **S** searches for a name or type such as `cafe`. Enter an empty query
@@ -50,7 +57,7 @@ regional preview. The separate Tokyo SD trial uses GL for both layers.
 * **TILE** indicates that the indexed street layer is active.
 * **Space** pauses or resumes. **N** pauses and steps one simulated second.
   **T** cycles 8x, 32x and 1x. **R** restarts and clears the pin and track.
-* **G** cuts or restores the virtual signal. After three simulated seconds
+* In the fictional town, **G** cuts or restores the virtual signal. After three simulated seconds
   the last known position turns red. Missing fixes leave gaps in the track.
 * **H** opens help and suspends playback. **Esc** closes help or exits Maps.
 

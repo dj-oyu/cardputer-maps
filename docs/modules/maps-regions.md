@@ -14,8 +14,8 @@ archipelago clockwise to fit the LCD. Regional views are north-up.
 Use M to choose a map, J for Japan, K for Kanto or B for Hokkaido. In an
 overview press S to inspect Sapporo Station. Press S there again to search
 near the cursor. I/O change scale and the arrows pan. Enter returns to
-the simulated fix. Esc restores the local view. Tokyo remains the receiver
-origin even while browsing Hokkaido. The A marker is a planning origin, independent of GNSS. Move the cursor
+the local view in follow mode. Esc restores the local view. The
+regional overview does not change the receiver origin. The A marker is a planning origin, independent of GNSS. Move the cursor
 and press A to change it. Search or use W for the destination. D fits
 the path and L shows bends. Use V to choose a search backend in either city.
 
