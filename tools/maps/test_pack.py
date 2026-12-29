@@ -7,6 +7,7 @@ from unittest.mock import patch
 from zlib import crc32
 
 import pack
+from pack_header import probe, Unsupported
 from trial.pack_tokyo import emit, key, OX, OY
 from vectors import convert
 
@@ -44,6 +45,31 @@ class TestPack(unittest.TestCase):
         self.assertFalse((self.out/"trip.bin").exists())
         self.assertEqual(struct.unpack_from("<I", h, 92)[0], crc32(h[:92]))
         self.assertEqual(pack.verify(self.out), self.info)
+
+    def test_header_only(self):
+        path = self.sd / "pack.bin"
+        v1 = (self.out / "pack.bin").read_bytes()
+        path.write_bytes(v1)
+        self.assertEqual(probe(path), ("north", 1, 1, 0))
+
+        def header(profile=0, places=0, vectors=0, flags=0):
+            body = v1[:4] + struct.pack("<HH", 2, 128) + v1[8:92]
+            body += struct.pack("<8I", places, 0, vectors, 0, 0, 0, profile, flags)
+            return body + struct.pack("<I", crc32(body))
+
+        v2 = header(places=132)
+        for profile, raw in enumerate((v2, header(1))):
+            path.write_bytes(raw)
+            self.assertEqual(probe(path), ("north", 2, 1, profile))
+        for raw in (v2[:-1], v2+b"x", v2[:68]+bytes(4)+v2[72:],
+                    v1[:92]+bytes(4), header(vectors=128), header(1, places=132)):
+            path.write_bytes(raw)
+            with self.assertRaises(ValueError):
+                probe(path)
+        for raw in (v2[:4]+b"\\x03"+v2[5:], header(2), header(flags=1)):
+            path.write_bytes(raw)
+            with self.assertRaises(Unsupported):
+                probe(path)
 
     def test_install_update_remove(self):
         pack.install(self.out, self.sd)

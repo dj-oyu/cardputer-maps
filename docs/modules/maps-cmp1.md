@@ -1,5 +1,7 @@
 # CMP1 city map packs
 
+See the [accepted storage contract](maps-format.md) for versioning and migration.
+
 CMP1 version 1 is the on-card contract for the streaming city reader.
 Keep the existing [regional atlas](maps-regions.md) separate. A city directory
 contains no executable code or firmware-specific manifest. The PC prepares

@@ -1,5 +1,7 @@
 # Offline SD pack proposal (revision 2, experimental)
 
+See the [accepted storage contract](maps-format.md) for versioning and migration.
+
 The installed streaming reader uses [CMP1 version 1](maps-cmp1.md).
 The v2 catalogue design below is a separate proposal.
 

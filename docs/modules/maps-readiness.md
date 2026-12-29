@@ -1,5 +1,7 @@
 # Offline Maps release checklist
 
+See the [accepted storage contract](maps-format.md) for versioning and migration.
+
 Planning notes, not a format specification. The installed detailed maps use
 [CMP1 v1](maps-cmp1.md). The [catalogue proposal](maps-pack.md) and
 [regional preview](maps-regions.md) have different scopes. Keep PC conversion
