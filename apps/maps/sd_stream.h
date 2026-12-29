@@ -21,8 +21,8 @@ bool sd_stream_cached(u32 offset, u32 length);
 bool sd_stream_open(cz_file_t *file, u32 bytes, int mode);
 void sd_stream_close(void);
 void sd_stream_begin(void);
-/* Add actual ranges before hints where possible. At most 64 distinct
- * demand pages. Extra hints are silently dropped. */
+/* Add actual ranges before hints where possible. At most 256 distinct
+ * demand pages, allocated in banks of 64. Extra hints are silently dropped. */
 bool sd_stream_need(u32 offset, u32 length, bool speculative);
 bool sd_stream_prepare(void);
 /* Only after prepare. Up to 32768 bytes, borrowed until the next data

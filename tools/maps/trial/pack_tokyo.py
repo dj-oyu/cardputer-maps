@@ -135,13 +135,14 @@ def cut(p, k, lo, hi, fill):
     return p
 
 
-def split(parts, fill):
+def split(parts, fill, extent=EXTENT, origin=(OX, OY)):
     by = collections.defaultdict(list)
-    west, south, east, north = EXTENT
+    west, south, east, north = extent
+    ox, oy = origin
     for part in parts:
         xs, ys = zip(*part)
-        for x in range(max(min(xs),OX+west*8)//N, min(max(xs),OX+east*8)//N+1):
-            for y in range(max(min(ys),OY+south*8)//N, min(max(ys),OY+north*8)//N+1):
+        for x in range(max(min(xs),ox+west*8)//N, min(max(xs),ox+east*8)//N+1):
+            for y in range(max(min(ys),oy+south*8)//N, min(max(ys),oy+north*8)//N+1):
                 l, b = x*N, y*N
                 r = cut(cut(part, 0, l, l+N, fill), 1, b, b+N, fill)
                 r = list(dict.fromkeys((a-l,c-b) for a,c in r))
@@ -158,12 +159,12 @@ def split(parts, fill):
     return by
 
 
-def geometry(sources, chunks):
+def geometry(sources, chunks, *, project=proj, extent=EXTENT, origin=(OX, OY), keep_minor=False):
     pts, ways = {}, {}
     for raw in sources:
         root = ET.fromstring(raw)
         for node in root.findall("node"):
-            pts[node.get("id")] = proj(float(node.get("lon")), float(node.get("lat")))
+            pts[node.get("id")] = project(float(node.get("lon")), float(node.get("lat")))
         for way in root.findall("way"):
             t = osm.tags(way)
             style = osm.classify(t)
@@ -181,9 +182,11 @@ def geometry(sources, chunks):
             continue
         bridge = int(t.get("bridge","no")!="no")
         level = t.get("layer", str(bridge))
-        layer = int(level) if level.lstrip("-").isdigit() else 0
+        layer = int(level) if level.removeprefix("-").isdigit() and len(level)<=4 else 0
+        if not -128 <= layer <= 127:
+            layer = 0
         for lod in range(4):
-            if lod==3 and style==5:
+            if lod==3 and style==5 and not keep_minor:
                 continue
             if fill:
                 threshold = (0, 20, 160, 1600)[lod] if style==3 else (0,4,12,50)[lod]
@@ -197,7 +200,7 @@ def geometry(sources, chunks):
             else:
                 simple = osm.simplify(p, 2<<lod)
                 parts = zip(simple, simple[1:])
-            for (x,y), seq in split(parts, fill).items():
+            for (x,y), seq in split(parts, fill, extent, origin).items():
                 for j,start in enumerate(range(0,len(seq),40 if fill else 1)):
                     ss = seq[start:start+40] if fill else [seq[start]]
                     vs = list(dict.fromkeys(v for tri in ss for v in tri)) if fill else ss[0]
@@ -338,6 +341,8 @@ def emit(out,chunks,bounds,trip):
     data.extend(bytes(-len(data)%4096))
     out.mkdir(exist_ok=True,parents=True)
     for name,v in [('map.idx',idx),('d0000.bin',data),('trip.bin',trip),('bounds.bin',side)]:
+        if v is None:
+            continue
         (out/name).write_bytes(v)
         print(name,len(v),hex(zlib.crc32(v)))
     print('chunks',len(idx)//32,'payload bytes by layer and LOD',dict(sorted(stats.items())))

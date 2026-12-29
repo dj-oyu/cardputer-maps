@@ -149,13 +149,14 @@ def fnv1a(data):
     return value
 
 
-def convert(data):
+def convert(data, *, bounds=(-700,-530,700,530)):
+    west, south, east, north = bounds
     count, extra = divmod(len(data)-4, POI.size)
     if data[:4] != b"POI1" or not 1 <= count <= 2048 or extra or len(WORDS) > 1024:
         raise ValueError("Invalid places file or dictionary size")
     output = bytearray(HEADER.pack(b"VEC1", count, len(WORDS), fnv1a(data)))
     for x, y, name, tags in POI.iter_unpack(data[4:]):
-        if not name[0] or name[-1] or tags[-1] or abs(x) > 700 or abs(y) > 530:
+        if not name[0] or name[-1] or tags[-1] or not (west <= x <= east and south <= y <= north):
             raise ValueError("Invalid place record")
         fields = (field.partition(b"\0")[0].decode("utf-8") for field in (name, tags))
         output.extend(VECTOR.pack(*features(*fields)))

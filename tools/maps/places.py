@@ -1,5 +1,6 @@
 """Build a private Maps POI index from local OSM XML (OpenStreetMap contributors)."""
 import argparse
+import math
 from pathlib import Path
 import struct
 import xml.etree.ElementTree as ET
@@ -9,10 +10,13 @@ def field(text, size):
     return " ".join(text.split()).encode("utf-8")[:size-1].decode("utf-8", "ignore").encode()
 
 
-def convert(path, sapporo=False):
+def convert(path, sapporo=False, *, grid=None, bounds=(-700,-530,700,530), optional=False):
     lon,lat,dx = (141.3509,43.0686,81460) if sapporo else (139.764,35.6812,90400)
+    if grid is not None:
+        lon, lat, dx = grid
+    west, south, east, north = bounds
     root = ET.parse(path).getroot()
-    nodes = {e.get("id"): (round((float(e.get("lon"))-lon)*dx),
+    nodes = {e.get("id"): (round(math.remainder(float(e.get("lon"))-lon,360)*dx),
                            round((float(e.get("lat"))-lat)*110940))
              for e in root.findall("node")}
     found = set()
@@ -36,7 +40,7 @@ def convert(path, sapporo=False):
                 continue
             xs, ys = zip(*points)
             x, y = (max(xs)+min(xs))//2, (max(ys)+min(ys))//2
-        if abs(x) > 700 or abs(y) > 530:
+        if not (west <= x <= east and south <= y <= north):
             continue
         keywords = [tags[category].replace("_", " "), category]
         # Preserve phonetic aliases before less important metadata. Only
@@ -55,7 +59,9 @@ def convert(path, sapporo=False):
         display = field(name, 60)
         if display:
             found.add((x, y, display, field(" ".join(keywords), 64)))
-    if not found or 4 + len(found)*128 > 256*1024:
+    if optional and not found:
+        return None
+    if not found or len(found) > 2048:
         raise ValueError(f"Unsupported POI count {len(found)}")
     data = bytearray(b"POI1")
     for record in sorted(found):

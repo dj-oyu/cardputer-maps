@@ -34,6 +34,12 @@ void test_places(void)
     assert(hits[0].pos.east == 9);
     scores[0] = 0;
     assert(cz_map_rank(data,sizeof data,"snack",origin,scores,hits,2) == 1);
+    /* Opposite corners exceed signed 32-bit squared distance. */
+    data[4] = data[6] = 0x20;
+    data[5] = data[7] = 0x4e;
+    cz_map_point_t far = {-20000,-20000};
+    assert(cz_map_places(data,sizeof data,"",far,hits,2)==2);
+    assert(hits[1].distance2==3200000000u);
     data[67] = 1;
     assert(cz_map_places(data,sizeof data,"",origin,hits,2) < 0);
 }

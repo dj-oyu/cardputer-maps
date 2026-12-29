@@ -293,6 +293,8 @@ static bool draw_stream(bool city) {
         return false;
     cz_map_pixel_t *p = projected_vertices;
     order_buildings();
+    struct label_box { int left, right, top; } boxes[16];
+    unsigned nlabels = 0;
     int m = cz_map_view.mpp;
     used_v3d = false;
     for (int pass = 1; pass <= 8; pass++) {
@@ -329,10 +331,20 @@ static bool draw_stream(bool city) {
                     cz_map_pixel_t at = project_point(x + r16(a + 8), y + r16(a + 10), 0);
                     char s[97] = {0};
                     memcpy(s, a + 16, a[14]);
-                    if (at.x > 105 && at.x < 205 && at.y > 65 && at.y < 104)
+                    int w = cz_gfx_text_width(s, &cz_font_6x8);
+                    int left = at.x - w / 2, right = left + w;
+                    if (left < 177 && right > 143 && at.y > 64 && at.y < 103)
                         at.y = 106;
-                    if (at.x >= 25 && at.x < 292 && at.y > 40 && at.y < 120) {
-                        cz_gfx_text(at.x - 20, at.y, s, &cz_font_6x8, CZ_RGB(36, 63, 72), CZ_WHITE);
+                    bool fits = w > 0 && left >= 3 && right <= 317 && at.y > 40 &&
+                                at.y < 120 && (at.y >= 64 || right < 288) &&
+                                (at.y < 105 || left > 69);
+                    for (unsigned j = 0; fits && j < nlabels; ++j)
+                        if (left < boxes[j].right + 4 && right + 4 > boxes[j].left &&
+                            at.y < boxes[j].top + 11 && at.y + 11 > boxes[j].top)
+                            fits = false;
+                    if (fits && nlabels < CZ_ARRAY_SIZE(boxes)) {
+                        boxes[nlabels++] = (struct label_box){left, right, at.y};
+                        cz_gfx_text(left, at.y, s, &cz_font_6x8, CZ_RGB(36, 63, 72), CZ_WHITE);
                     }
                     a += (16 + a[14] + 3) & ~3;
                     continue;

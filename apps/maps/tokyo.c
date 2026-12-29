@@ -65,7 +65,7 @@ static bool open_pack(int i)
     }
     active=i;
     gpu_roads=true;
-    if (tokyo_origin()) load(&graph,cz_map_optional("graph.bin","/sd/maps/graph.bin"),false);
+    load(&graph,cz_map_optional("graph.bin","/sd/maps/graph.bin"),false);
     return true;
 }
 

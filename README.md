@@ -34,7 +34,7 @@ Prepare [CMP1 city packs](docs/modules/maps-cmp1.md) on a PC and install
 them under /maps/packs/ on the card. Close Maps before installing,
 updating or removing packs. Reopen Maps to rescan. Use **A** to select
 a pack and **G** to switch between Cap LoRa GNSS and simulation.
-Search and walking directions remain available in Tokyo during reception.
+Search and walking directions are available in packs with places and a walking graph.
 Directions from your position require a fix inside the map.
 Use an OS that isolates GPIO15 receiver traffic from the shell.
 
@@ -43,6 +43,13 @@ Vector search defaults to NEON. **V** selects the backend.
 See [Tokyo hardware measurements](docs/modules/maps.md#rendering-benchmark).
 
 ## Prepare local data
+
+[Convert a local OSM XML extract](docs/modules/maps-cmp1.md) and optional
+[PLATEAU buildings](docs/modules/maps-plateau.md) for a neighbourhood.
+In **MAP** mode, press **R** to set the walking start and **S** to search
+for a destination. **Y** manages saved places per pack ID.
+
+To prepare the original regional overview, run the following command.
 
 ```sh
 python3 -B tools/maps/fetch.py --japan
@@ -55,4 +62,4 @@ of Git. Software is [MIT](LICENSE). Map data has separate terms.
 
 * © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL
 * [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/), public domain
-* [Project PLATEAU](https://www.mlit.go.jp/plateau/faq/), Chiyoda 2025 LOD1 metadata, adapted to approximate boxes
+* [Project PLATEAU](https://www.mlit.go.jp/plateau/faq/), MLIT building data for Tokyo and Sapporo adapted for the map

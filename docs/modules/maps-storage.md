@@ -211,7 +211,8 @@ For the benchmark also define CZ_MAP_BENCH, CZ_V3D_STALL_BENCH, CZ_CLOCK_BENCH
 and CZ_MAP_DMA_PROBE (including drivers/storage/sd_util.c). With Maps closed
 and the LCD on, run benchclock 250, then toktrace 0 (demand), 1 (sync)
 or 2 (async), then benchclock dynamic. Mode 3 forces highest detail to
-stress capacity and stops when a view exceeds 64 pages. Use the numeric
+stress capacity. The original benchmark stopped at 64 pages. The current
+stream adds 64-page banks on demand up to 256 pages. Use the numeric
 argument after toktrace for each command. Save each console result separately
 and pass the nine traces from 012/120/201 to tools/maps/trial/compare.py.
 Exclude a separate cold shader warmup. Each run reopens an empty page cache.

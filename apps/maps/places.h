@@ -4,7 +4,7 @@
 typedef struct {
     cz_map_point_t pos;
     const char *name;
-    int distance2;
+    u32 distance2;
     int relevance;
 } cz_map_place_t;
 

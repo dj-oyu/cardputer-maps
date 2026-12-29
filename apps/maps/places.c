@@ -12,7 +12,7 @@
 #include <stdio.h>
 #endif
 
-enum { MAX_BYTES = 256*1024, RESULTS = 32 };
+enum { MAX_BYTES = 4+2048*128, RESULTS = 32 };
 
 static bool contains(const char *text, const char *term, size_t n)
 {
@@ -34,10 +34,10 @@ static bool matches(const char *name, const char *tags, const char *q)
 }
 
 static int insert(cz_map_place_t *out, int used, int cap, cz_map_point_t origin,
-                  int x, int y, const char *name, int relevance, int d)
+                  int x, int y, const char *name, int relevance, i64 d)
 {
     if (d<0) {
-        int dx = origin.east-x, dy = origin.north-y;
+        i64 dx = origin.east-x, dy = origin.north-y;
         d = dx*dx + dy*dy;
     }
     int at = used;
@@ -66,7 +66,7 @@ int cz_map_rank_distances(const u8 *data, size_t size, const char *query, cz_map
                           const float *scores, const float *distances, cz_map_place_t *out, int capacity)
 {
     if (!data || !query || !out || capacity <= 0 || size < 132 || size > MAX_BYTES ||
-        origin.east < -2048 || origin.east > 2048 || origin.north < -2048 || origin.north > 2048 ||
+        origin.east < -20000 || origin.east > 20000 || origin.north < -20000 || origin.north > 20000 ||
         (size-4)%128 || memcmp(data,"POI1",4)) return -CZ_EINVAL;
     int used = 0;
     for (size_t i = 4; i < size; i += 128) {
@@ -76,7 +76,7 @@ int cz_map_rank_distances(const u8 *data, size_t size, const char *query, cz_map
         const u8 *p = data+i;
         int x = (i16)(p[0] | (p[1]<<8)), y = (i16)(p[2] | (p[3]<<8));
         const char *name = (const char *)p+4, *tags = (const char *)p+64;
-        if (x < -700 || x > 700 || y < -530 || y > 530 ||
+        if (x < -20000 || x > 20000 || y < -20000 || y > 20000 ||
             !name[0] || name[59] || tags[63]) return -CZ_EINVAL;
         bool literal = matches(name,tags,query);
         float sim = scores ? scores[(i-4)/128] : 0;
@@ -85,8 +85,8 @@ int cz_map_rank_distances(const u8 *data, size_t size, const char *query, cz_map
             /* Keep literal matches first, then cosine bands, nearest within each band. */
             int relevance = literal ? 101 : (int)(sim*100+0.5f);
             float d=distances ? distances[(i-4)/128] : -1;
-            if (distances && !(d>=0 && d<=16000000)) return -CZ_EIO;
-            used = insert(out,used,capacity,origin,x,y,name,relevance,(int)d);
+            if (distances && !(d>=0 && d<=3200000000.0f)) return -CZ_EIO;
+            used = insert(out,used,capacity,origin,x,y,name,relevance,(i64)d);
         }
     }
     return used;
@@ -135,11 +135,11 @@ bool cz_map_choose(cz_map_point_t origin, cz_map_point_t *selected, int backend)
     const char *path = cz_map_sapporo() ? "/sd/maps/jp/places.bin" : cz_map_optional("places.bin","/sd/maps/places.bin");
     char *data = NULL;
     size_t size = 0;
-    if (cz_map_tokyo() || cz_map_sapporo()) {
+    if (cz_map_pack_active()>=0 || cz_map_tokyo() || cz_map_sapporo()) {
         cz_stat_t st;
         if (cz_stat(path,&st) < 0 || !st.size || st.size > MAX_BYTES ||
             cz_read_file(path,&data,&size) < 0) {
-            cz_ui_message("Places","Missing or unreadable /sd/maps/places.bin");
+            cz_ui_message("Places","No readable places in this map");
             return false;
         }
     }

@@ -18,10 +18,14 @@ your position again.
   outdoors. If no reports arrive, reception stops automatically.
 * In **FOLLOW**, leaving the current area with a live fix can open another
   installed pack covering the new location. In **PAN**, the selected map
-  stays open. Search and walking directions remain available with matching
-  Tokyo data. Simulation controls are disabled while receiving or browsing.
-  Non-Tokyo CMP1 packs currently support map display and GNSS without
-  search or routing.
+  stays open. Use **S** for places and **D** for a walk if the pack includes
+  the corresponding files. While waiting for a fix the search origin is
+  the map centre. A route from your current position requires a fix.
+* In **MAP** mode, **R** sets the walking start at the crosshair. The
+  mint marker identifies that start. **S** selects a destination or **W**
+  sets one at the crosshair. **Y** manages bookmarks kept separately for
+  each pack ID. Keep the same origin when updating that ID. Simulation
+  controls are disabled during live reception and offline planning.
 
 * **M** opens the [regional atlas](modules/maps-regions.md) when installed.
   **J**, **K** and **B** jump to Japan, Kanto and Hokkaido. **S** from the

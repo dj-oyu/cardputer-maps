@@ -17,10 +17,15 @@ static const char *pack_path(const char *file)
     return city_path;
 }
 
+static bool tokyo_origin(void);
+
 const char *cz_map_optional(const char *name, const char *fallback)
 {
     cz_stat_t st;
-    return city_file && !cz_stat(pack_path(name), &st) ? city_path : fallback;
+    if (!city_file) return fallback;
+    const char *path=pack_path(name);
+    /* Legacy sidecars are in the Tokyo preview grid only. */
+    return tokyo_origin() && cz_stat(path,&st)<0 ? fallback : path;
 }
 
 static bool read_pack(city_pack_t *p, const char *name)

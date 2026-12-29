@@ -100,7 +100,7 @@ static void reset_view(void)
         nav.center=nav.position=(cz_map_point_t){0,0};
         const cz_map_grid_t *g=cz_map_grid(cz_map_pack_active());
         if (g && (g->west>0 || g->east<0 || g->south>0 || g->north<0))
-            nav.center=(cz_map_point_t){(g->west+g->east)/2,(g->south+g->north)/2};
+            nav.center=nav.position=(cz_map_point_t){(g->west+g->east)/2,(g->south+g->north)/2};
     }
     heading=routing=false;
     course=path_count=0;
@@ -192,6 +192,10 @@ static void draw_map(void)
         cz_gfx_circle(x, y-10, 6, CZ_WHITE, true);
         cz_gfx_circle(x, y-10, 5, CORAL, true);
     }
+    if (browsing() && !receiving) {
+        cz_gfx_circle(px(nav.position),py(nav.position),5,INK,true);
+        cz_gfx_circle(px(nav.position),py(nav.position),3,MINT,true);
+    }
     if ((!receiving && !browsing()) || (receiving && fix_state==CAP_INSIDE)) {
     int x = px(nav.position), y = py(nav.position);
     bool live = live_position();
@@ -270,10 +274,15 @@ static void draw(unsigned rate, bool paused)
     }
     if (receiving || browsing()) {
         cz_gfx_fill_rect(0,140,320,30,INK);
-        cz_gfx_text(6,142,nav.follow?"FOLLOW":"PAN",BODY,CZ_WHITE,INK);
-        if (!live) snprintf(buf,sizeof buf,"G GPS  A Packs");
+        cz_gfx_text(6,142,receiving?(nav.follow?"FOLLOW":"PAN"):"PLAN",BODY,CZ_WHITE,INK);
+        if (!live && (receiving || !nav.pinned)) snprintf(buf,sizeof buf,"G GPS  A Packs");
     }
     cz_gfx_text_right(314,142,buf,BODY,live ? MINT : CZ_ORANGE,INK);
+    if (browsing() && !receiving) {
+        cz_gfx_text(6,159,nav.pinned?"L Steps  W Clear  R Start  Y Saved  D Walk  A Packs":
+                    "R Start  S Find  W Pin  Y Saved  A Packs  G GPS",SMALL,MINT,INK);
+        return;
+    }
     if (routing && path_count>0 && live && !nav.muted) {
         static const char *const cues[]={"Start","Left","Right","Back","End"};
         cz_map_step_t next[3];
@@ -352,7 +361,7 @@ static void help(void)
     cz_gfx_text(10,15,receiving?"MAPS   /   GNSS":"MAPS   /   OFFLINE",BODY,MINT,INK);
     for (unsigned i = 0; i < CZ_ARRAY_SIZE(rows); ++i)
         cz_gfx_text(10,34+16*i,rows[i],BODY,CZ_WHITE,INK);
-    cz_gfx_text(10,151,cz_map_has_graph() ? "Esc Back   P Sim   L Steps   Y Saved" : "Esc Back   Walk needs Tokyo graph",BODY,MINT,INK);
+    cz_gfx_text(10,151,cz_map_has_graph() ? "Esc Back   P Sim   L Steps   Y Saved" : "Esc Back   Walk needs a graph",BODY,MINT,INK);
 }
 
 static void maps_main(void *arg)
@@ -423,13 +432,15 @@ wait_for_input:
             paused=true;
             continue;
         }
+        if (browsing() && !receiving && !cz_map_region_active() && key==CZ_KEY_R) {
+            nav.position=nav.center;
+            route_to_pin();
+            cz_ui_toast("Start at map centre",900);
+            continue;
+        }
         if ((receiving || browsing()) &&
             (key==CZ_KEY_P || key==CZ_KEY_N || key==CZ_KEY_T || key==CZ_KEY_SPACE || key==CZ_KEY_R))
             continue;
-        if (browsing() && !cz_map_region_active() && (key==CZ_KEY_S || key==CZ_KEY_Y)) {
-            cz_ui_toast("No places in this pack",1200);
-            continue;
-        }
         if (key == CZ_KEY_M || key == CZ_KEY_J || key == CZ_KEY_K || key == CZ_KEY_B ||
             (cz_map_region_active() && key != CZ_KEY_SPACE && key != CZ_KEY_V && key != CZ_KEY_T && key != CZ_KEY_N)) {
             cz_ui_set_tick(0);
@@ -449,7 +460,7 @@ wait_for_input:
             break;
         }
         case CZ_KEY_Y: {
-            if (!cz_map_tokyo()) {
+            if (!cz_map_tokyo() && !browsing()) {
                 cz_ui_toast("Saved places need a city map",1500);
                 break;
             }
@@ -496,7 +507,7 @@ wait_for_input:
             break;
         case CZ_KEY_U: heading = !heading; break;
         case CZ_KEY_D:
-            if (!cz_map_has_graph()) cz_ui_toast("Tokyo graph required",1500);
+            if (!cz_map_has_graph()) cz_ui_toast("No walking graph in this map",1500);
             else if (!nav.pinned) destination(nav.center);
             else {
                 routing = !routing;

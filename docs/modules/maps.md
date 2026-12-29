@@ -4,8 +4,8 @@ Launch with `app maps`. See [controls](../USAGE.md#maps). Maps reads
 [CMP1 packs](maps-cmp1.md) from `/sd/maps/packs/` on startup. It tries
 Tokyo-origin packs first, then other local packs, then the legacy preview.
 Press A in the local view to select an installed city. A pack change resets
-the camera and navigation state. Keep the Tokyo search and routing files
-with their own city data. The regional atlas is a separate overview.
+the camera and navigation state. Keep search and routing files with the pack that generated them.
+See [regional inputs](maps-plateau.md) for local building conversion. The regional atlas is a separate overview.
 
 ## Location
 

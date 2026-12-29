@@ -79,12 +79,12 @@ def validate_trip(data):
 
 def validate_extras(root, info):
     extras = {n for n in EXTRAS if (root/n).exists()}
-    check(not extras or info.tokyo, "search and routing require Tokyo coordinates")
+    west, south, east, north = info.bounds
     if "places.bin" in extras:
         data = read(root/"places.bin", 4+2048*POI.size)
         check(data[:4] == b"POI1" and len(data) > 4, "places header")
         for x, y, name, tags in POI.iter_unpack(data[4:]):
-            check(abs(x) <= 700 and abs(y) <= 530 and name[0] and not name[-1] and
+            check(west <= x <= east and south <= y <= north and name[0] and not name[-1] and
                   not tags[-1], "bad place")
             for field in (name, tags):
                 field.partition(b"\0")[0].decode()
@@ -102,7 +102,7 @@ def validate_extras(root, info):
         check(magic == b"WRK1" and 2 <= n <= 8192 and len(data) == 8+n*8+m*4, "graph header")
         offset = 0
         for x, y, start, count in struct.iter_unpack("<hhHH", data[8:8+n*8]):
-            check(abs(x) <= 700 and abs(y) <= 530 and start == offset and count, "graph vertex")
+            check(west <= x <= east and south <= y <= north and start == offset and count, "graph vertex")
             offset += count
         check(offset == m, "graph edge count")
         for target, cost in struct.iter_unpack("<HH", data[8+n*8:]):

@@ -1,4 +1,6 @@
 #include "saved.h"
+#include "tokyo.h"
+#include <stdio.h>
 #include <cz/ui.h>
 #include <cz/vfs.h>
 #include <string.h>
@@ -22,7 +24,7 @@ static int read_saved(const char *path, const char *tag, u8 *buf)
     if (bytes!=(ssize_t)st.size || memcmp(buf,tag,4)) return -1;
     for (int i=4; i<bytes; i+=STRIDE) {
         int x=coord(buf+i), y=coord(buf+i+2);
-        if (x < -700 || x > 700 || y < -530 || y > 530 ||
+        if (x < -20000 || x > 20000 || y < -20000 || y > 20000 ||
             !buf[i+4] || buf[i+STRIDE-1]) return -1;
     }
     return (bytes-4)/STRIDE;
@@ -32,8 +34,17 @@ bool cz_map_saved(bool sapporo, bool pinned, cz_map_point_t point, cz_map_point_
 {
     const char *path=sapporo ? "/sd/maps/sapporo.fav" : "/sd/maps/tokyo.fav";
     const char *tmp=sapporo ? "/sd/maps/sapporo.tmp" : "/sd/maps/tokyo.tmp";
+    const char *id=sapporo || cz_map_tokyo() ? NULL : cz_map_pack_name(cz_map_pack_active());
+    char local[64], temp[64];
+    if (id) {
+        /* Keep user data outside the replaceable pack directory. */
+        snprintf(local,sizeof local,"/sd/maps/local-%s.fav",id);
+        snprintf(temp,sizeof temp,"/sd/maps/local-%s.tmp",id);
+        path=local;
+        tmp=temp;
+    }
     u8 buf[4+LIMIT*STRIDE]={0};
-    int count=read_saved(path,sapporo ? "SAP1" : "TYO1",buf);
+    int count=read_saved(path,id ? "LOC1" : sapporo ? "SAP1" : "TYO1",buf);
     if (count<0) {
         cz_ui_message("Saved places","Cannot read bookmarks");
         return false;
@@ -41,7 +52,7 @@ bool cz_map_saved(bool sapporo, bool pinned, cz_map_point_t point, cz_map_point_
     const char *names[LIMIT+1];
     names[0]=pinned ? "+ Save destination" : "+ Save map centre";
     for (int i=0; i<count; ++i) names[i+1]=(const char *)buf+8+i*STRIDE;
-    int choice=cz_ui_menu(sapporo ? "Saved / Sapporo" : "Saved / Tokyo",names,count+1,0);
+    int choice=cz_ui_menu(id ? "Saved / Local" : sapporo ? "Saved / Sapporo" : "Saved / Tokyo",names,count+1,0);
     if (choice<0) return false;
     if (!choice) {
         if (count==LIMIT) {

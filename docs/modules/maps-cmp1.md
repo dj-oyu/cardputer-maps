@@ -5,7 +5,52 @@ Keep the existing [regional atlas](maps-regions.md) separate. A city directory
 contains no executable code or firmware-specific manifest. The PC prepares
 all data locally. Replacing a pack does not require a firmware build.
 
-## Prepare and manage
+## Generate an area from local sources
+
+Use Python 3.10+ from the Maps checkout. Start with a neighbourhood-sized
+OSM XML extract (`.osm`, not a PBF file). Keep the OpenStreetMap contributor
+credit and ODbL information. Add local [PLATEAU inputs](maps-plateau.md)
+when available. Keep both source and generated map data in ignored local
+directories. The pack generator never downloads data.
+
+```sh
+python3 -B tools/maps/region.py build/maps/tokyo.osm build/tokyo-local \
+    --id tokyo-local --origin 35.6812 139.764 --plateau build/maps/plateau
+python3 -B tools/maps/region.py build/maps/jp/sapporo.osm build/sapporo \
+    --id sapporo --origin 43.0686 141.3509 --plateau build/maps/plateau-sapporo
+python3 -B tools/maps/pack.py check build/sapporo
+python3 -B tools/maps/pack.py install build/sapporo "$SD"
+```
+
+For another area, supply its latitude and longitude in decimal degrees.
+`--bounds WEST SOUTH EAST NORTH` sets the coverage in metres relative to
+that origin (default −700 −530 700 530). Choose coverage inside the source
+extract. `--plateau` accepts multiple occurrences and can be omitted for
+2D packs. The output must be a new directory. For an update, use the same
+pack ID and a higher `--revision`. The examples use zone 0 and do not
+include a simulated trip. The earlier Tokyo snapshot uses zone 9.
+
+The converter selects supported OSM ways and cuts them into 256 m cells.
+It omits incomplete ways, open area boundaries and fill rings above 300
+vertices. It reports these omissions. Complex relations and polygon holes
+are outside this profile. At least one drawable feature must remain at
+each of four zoom levels. The graph uses the largest connected component
+of supported pedestrian ways. A graph or places sidecar is omitted when
+the extract has no matching records. Current limits are 2048 places,
+8192 graph vertices, 65535 arcs and 65535 chunks per pack. Split dense
+areas into smaller packs. Input extraction is the caller's responsibility.
+
+The two near zooms share original quantized B3D2 meshes and the two far
+zooms share footprint proxies. Identical records share storage. The PC
+counts a conservative upper bound on 4 KiB pages needed at each zoom,
+using the display diagonal and grouping possible centres into 256 m cells.
+The device normally has 64 slots and can grow to 256. Above 256, generation
+stops before publishing files. Reduce coverage or set `--max-buildings N`
+to retain only the N buildings closest to the origin. This estimate
+assumes camera centres inside the pack's coverage and can overestimate
+the visible set.
+
+## Wrap an existing Tokyo trial and manage packs
 
 Run from the Maps checkout with Python 3.10+ and a local
 [Tokyo snapshot](../../tools/maps/trial/README.md) in `$INPUT`.
@@ -50,7 +95,7 @@ directory name is the pack ID, one to fifteen lowercase ASCII letters,
 digits, underscores or hyphens, excluding reserved DOS names. FAT may
 return uppercase names. Do not reuse an ID for a different region.
 Every directory contains `pack.bin`, `map.idx`, `bounds.bin` and
-`d0000.bin`. The Tokyo tooling also includes `trip.bin`. Filenames and
+`d0000.bin`. The zone 9 Tokyo tooling also includes `trip.bin`. Filenames and
 record sizes are fixed in this version.
 
 All integers are little endian. CRC denotes CRC-32/ISO-HDLC, as in
@@ -79,8 +124,7 @@ mount and individual chunks on demand, avoiding a sequential boot-time read.
 
 Use `--origin LAT_E7 LON_E7 --bounds W S E N --zone 0 --grid SDX SDY`
 to wrap compatible non-Tokyo data. These fields describe existing
-coordinates. Changing metadata cannot reproject a dataset. The current
-converter for raw OSM and PLATEAU inputs covers the Tokyo trial area only.
+coordinates. Changing metadata cannot reproject a dataset.
 
 * Zone 0 uses local equirectangular coordinates. East is the shortest signed
   longitude difference in degrees times 111320 times the cosine of the origin
@@ -124,17 +168,32 @@ Way IDs have top two bits 01 and building IDs 11. Each vertex index is
 zero based. Use the [host tests](../../tools/maps/test_pack.py) for a
 synthetic example and `python3 -B tools/maps/test_pack.py` to run them.
 
-## Tokyo sidecars
+## Optional sidecars
 
 The simulation uses the existing single kind-7 route in `trip.bin`, a
 `<BBH` header with zero parameter and 2–128 points followed by `<hh`
 east/north metre pairs within ±2048. Total Manhattan length must be
 1–2000 m. The Tokyo packer copies it unchanged. Other origins omit it.
 
-`--extras DIR` accepts existing Tokyo `places.bin` (POI1), matching
+`--extras DIR` accepts existing pack-local `places.bin` (POI1), matching
 `vectors.bin` (VEC1) and `graph.bin` (WRK1). Each file is optional,
 but vectors require matching places. These have their own format checks
-and are outside the header CRCs. Their data still covers the smaller
-station preview area. See [Maps](maps.md) for the separate search,
+and are outside the header CRCs. Use only files projected onto this pack's grid and inside its bounds. See [Maps](maps.md) for the separate search,
 routing and map source requirements. Keep attribution and licence
 information with local source snapshots. No third-party data is bundled.
+
+### Local pack validation (2026-12-29)
+
+The two station-area samples cover 1,400 × 1,060 m each. Sizes count the
+installed files, excluding filesystem allocation overhead and source data.
+
+| Pack | PLATEAU buildings | POIs | Walk nodes | Chunks | Bytes |
+|---|---:|---:|---:|---:|---:|
+| tokyo-local (rev 2) | 626 | 1,238 | 1,595 | 2,663 | 1,284,470 |
+| sapporo (rev 1) | 1,199 | 1,152 | 2,032 | 4,967 | 1,916,134 |
+
+These are local extracts of © OpenStreetMap contributors and MLIT PLATEAU
+(Chiyoda and Chuo for Tokyo, Chuo, Kita and Higashi for Sapporo).
+Both packs were read back from the device and checked byte for byte.
+On the device, A switches between the packs and 3 toggles the building
+overlay. Labels that do not fit remain available in search.

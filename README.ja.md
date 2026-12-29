@@ -28,8 +28,8 @@ MIT ライセンスのヘッダーの一部を収録しています。OS バイ�
 
 [CMP1 地図パック](docs/modules/maps-cmp1.md)を PC で作成し、SD の /maps/packs/ に配置します。
 地図の追加・更新・削除はアプリ終了中に行い、再起動した地図アプリが一覧を読み取ります。
-**A** でパックを選び、**G** で Cap LoRa の GNSS 受信と模擬移動を切り替えます。
-GPS 表示中も東京の施設検索と徒歩経路を利用できます。現在地からの案内には範囲内の測位が必要です。
+**A** でパックを選び、**G** で Cap LoRa の GNSS 受信と地図閲覧または模擬移動を切り替えます。
+施設と徒歩グラフを収録した地域では検索と経路探索が使えます。現在地からの案内には範囲内の測位が必要です。
 GNSS を使う場合は GPIO15 の受信をシェルから分離する CardputerOS が必要です。
 
 道路・建物は GL 描画を優先し、**3** で建物を表示・非表示にします。
@@ -37,6 +37,13 @@ GNSS を使う場合は GPIO15 の受信をシェルから分離する Cardputer
 [東京の実機計測結果](docs/modules/maps.md#rendering-benchmark)を掲載しています。
 
 ## 地図の準備
+
+任意の地域の OSM XML と [PLATEAU の建物](docs/modules/maps-plateau.md)を
+[地域別パックに変換](docs/modules/maps-cmp1.md)できます。PLATEAU は省略できます。
+**MAP** 表示では **R** で出発地を設定し、**S** で目的地を検索します。
+**Y** の保存地点はパック ID ごとに保持します。
+
+従来の地方概略図を使う場合は次を実行します。
 
 ```sh
 python3 -B tools/maps/fetch.py --japan
@@ -49,4 +56,4 @@ CI はアプリのコンパイルと合成データのテストに限定し、�
 
 * © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)、ODbL
 * [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)、パブリックドメイン
-* [Project PLATEAU](https://www.mlit.go.jp/plateau/faq/)、千代田区 2025 年度 LOD1 の属性から建物を直方体に加工
+* [Project PLATEAU](https://www.mlit.go.jp/plateau/faq/)、国土交通省の東京・札幌の建築物データを地図向けに加工

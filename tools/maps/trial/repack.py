@@ -8,7 +8,10 @@ from pathlib import Path
 import struct
 from zlib import crc32
 
-from pack_tokyo import BOUNDS, ENTRY
+if __package__:
+    from .pack_tokyo import BOUNDS, ENTRY
+else:
+    from pack_tokyo import BOUNDS, ENTRY
 
 PAGE = 4096
 BUILDINGS = 7
@@ -25,7 +28,7 @@ def repack(source, destination):
     idx = bytearray((source / "map.idx").read_bytes())
     raw = (source / "d0000.bin").read_bytes()
     side = (source / "bounds.bin").read_bytes()
-    trip = (source / "trip.bin").read_bytes()
+    trip = (source / "trip.bin").read_bytes() if (source / "trip.bin").exists() else None
     entries = list(ENTRY.iter_unpack(idx))
     bounds = list(BOUNDS.iter_unpack(side))
     if not entries or len(entries) != len(bounds):
@@ -85,7 +88,8 @@ def repack(source, destination):
     destination.mkdir(parents=True, exist_ok=True)
     for name, buf in (("d0000.bin", data), ("trip.bin", trip), ("bounds.bin", side),
                       ("map.idx", idx)):
-        (destination / name).write_bytes(buf)
+        if buf is not None:
+            (destination / name).write_bytes(buf)
     print(f"SD bytes {len(raw)} -> {len(data)}; "
           f"unique B3D2 {len(shared)}/{sum(map(len, shared.values()))}; "
           f"building pages {(len(data)-near)//PAGE}")
