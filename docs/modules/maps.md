@@ -2,11 +2,14 @@
 
 Launch with `app maps`. See [controls](../USAGE.md#maps). The receiver is always
 simulated. The CPU draws the base map. On hardware, the road and PLATEAU GPU layers use OpenGL.
-The application transforms map coordinates into pixels on CPU. It uses
-`glOrtho` to define a top-down 320 × 106 viewport and sends coloured
-road triangles with `glBegin`, `glColor3ub`, `glVertex2f` and `glEnd`. The
-Tokyo SD trial binds each projected building mesh with `glVertexPointer`
-and passes the original face indices to `glDrawElements`. Road
+The application converts map coordinates to screen pixels on CPU. One
+GLSL program handles both layers. Its vertex shader applies the top-down
+320 × 106 orthographic matrix, and its fragment shader writes opaque RGB.
+Each road quad uses four floating-point positions with six indices. Each
+Tokyo SD trial building uses an integer position array and the original
+B3D2 face indices. Both use `glVertexAttribPointer`, `glVertexAttrib4Nub`
+and `glDrawElements` with client memory. These calls require an OS with
+client arrays for linked programs in GL layers. Road
 widths and square caps are expressed in pixels. The kernel GL API handles
 vertex storage, clipping, submission and transparent-black composition
 through `cz_gl_create_layer` and `cz_gl_present_layer`. The Tokyo SD trial

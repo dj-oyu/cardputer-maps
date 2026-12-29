@@ -70,18 +70,7 @@ static bool draw(const u8 *b,int a,int m,int top)
 {
     int t=word(b+26);
     b=project_mesh(b,a,m,top);
-#if defined(LM_ELF) && !defined(LM_EXTENDED)
-    cz_gl_begin_frame(ctx);
-    glClear(GL_COLOR_BUFFER_BIT);
-    glBegin(GL_TRIANGLES);
-    for (int i=0;i<t;i++,b+=8) {
-        cz_map_pixel_t p[]={xy[word(b)],xy[word(b+2)],xy[word(b+4)]};
-        int v=b[6];
-        if (!map_triangle(p,v*3/4,20+v*4/5,36+v*5/6)) return false;
-    }
-#else
     if (!map_mesh(xy,b,t)) return false;
-#endif
     return map_gl_flush();
 }
 

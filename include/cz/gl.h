@@ -9,6 +9,7 @@ typedef struct cz_gl_ctx cz_gl_ctx_t;
 #define GL_DEPTH_TEST                     0x0B71
 #define GL_FLOAT                            0x1406
 #define GL_FRAGMENT_SHADER                  0x8B30
+#define GL_COMPILE_STATUS                   0x8B81
 #define GL_LINK_STATUS                      0x8B82
 #define GL_MAP_WRITE_BIT                        0x0002
 #define GL_STREAM_DRAW                          0x88E0
@@ -40,6 +41,9 @@ void glDrawArrays(int mode, int first, int count);
 void glEnableVertexAttribArray(u32 index);
 void glGenBuffers(int n, u32 *buffers);
 int glGetError(void);
+void glGetShaderiv(unsigned shader, int pname, int *out);
+void glUniformMatrix4fv(int location, int count, int transpose, const float *value);
+void glVertexAttrib4Nub(unsigned index, u8 x, u8 y, u8 z, u8 w);
 void glGetProgramiv(unsigned program, int pname, int *out);
 int glGetUniformLocation(unsigned program, const char *name);
 void glLinkProgram(unsigned program);

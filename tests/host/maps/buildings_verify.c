@@ -4,8 +4,8 @@
 #include <math.h>
 #include <stdio.h>
 
-extern int frames, presents, vertices, ends, creates, destroys, pointers, elements, flushes;
-extern bool fail_create, fail_present;
+extern int frames, presents, vertices, quads, links, creates, destroys, pointers, elements, flushes;
+extern bool fail_create, fail_present, fail_shader, fail_link;
 extern map_corner_t points[6];
 extern unsigned color;
 
@@ -28,12 +28,12 @@ int main(void)
     cz_map_pixel_t p[] = {{0,34},{320,34},{320,140},{0,140}};
     for (int i=0; i<4096; i++) assert(buildings_quad(p,1,2,3));
     assert(vertices == 12 + 4096*6 && color == 0x010203);
-    assert(!presents && !ends && frames == 1);
+    assert(!presents && quads == 4098 && frames == 1 && links == 1);
     /* Offset the first face to test byte-addressed B3D2 records. */
     _Alignas(4) const u8 data[] = {0, 0,0, 1,0, 2,0, 60,0, 0,0, 2,0, 3,0, 120,0};
     assert(map_mesh(p,data+1,2) && pointers == 1 && elements == 2);
-    assert(ends == 1 && !presents && color == 0x5a7488);
-    assert(buildings_flush() && presents == 1 && ends == 1 && flushes == 1);
+    assert(!presents && color == 0x5a7488);
+    assert(buildings_flush() && presents == 1 && links == 1 && flushes == 1);
     assert(map_mesh(p,data+1,1));
     assert(points[0].y == 34 && points[2].y == 140 && vertices == 3);
     cz_map_pixel_t outside[3] = {{-1,-1},{-2,-2},{-3,-3}};
@@ -43,7 +43,15 @@ int main(void)
     assert(!buildings_flush() && destroys == 1);
     fail_present = false;
     assert(buildings_quad(p,4,5,6) && buildings_flush());
-    assert(creates == 2 && presents == 3 && ends == 2 && flushes == 2);
+    assert(creates == 2 && presents == 3 && links == 2 && flushes == 3);
+    buildings_close();
+    fail_shader = true;
+    assert(!buildings_begin() && destroys == creates);
+    fail_shader = false;
+    fail_link = true;
+    assert(!buildings_begin() && destroys == creates);
+    fail_link = false;
+    assert(buildings_begin());
     buildings_close();
     assert(destroys == creates);
     puts("Maps GL layer OK");
