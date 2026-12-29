@@ -7,6 +7,7 @@
 #include <string.h>
 #include <cz/gl.h>
 #include <cz/gfx.h>
+#include "view.h"
 #ifdef LM_EXTENDED
 #include <cz/v3d.h>
 #define CZ_MAP_SD_TRIAL 1
@@ -16,7 +17,7 @@
 #undef MP_END
 #undef map_profile_submit
 static unsigned submit_us, blit_us;
-static u16 check[320*106];
+static u16 check[320*CZ_MAP_HEIGHT];
 #define MP_START(name) u64 name = cz_time_us()
 #define MP_END(name, field) (blit_us += cz_time_us() - (name))
 #define map_profile_submit(name) (submit_us += cz_time_us() - (name))
@@ -25,10 +26,9 @@ static u16 check[320*106];
 #define LM_LOG "elfgl.txt"
 #else
 #define LM_LOG "v3d.txt"
-#include "view.h"
 static cz_gl_ctx_t *ctx;
 static bool map_gl_open(void) {
-    ctx=cz_gl_create(320,106);
+    ctx=cz_gl_create(320,CZ_MAP_HEIGHT);
     if (!ctx) return false;
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
@@ -39,14 +39,14 @@ static void map_gl_close(void) { if(ctx) cz_gl_destroy(ctx); }
 static bool map_triangle(cz_map_pixel_t *p,u8 r,u8 g,u8 b) {
     glColor3ub(r,g,b);
     for (int k=0;k<3;k++)
-        glVertex2f((p[k].x-160)/160.f,(87-p[k].y)/53.f);
+        glVertex2f((p[k].x-160)/160.f,(CZ_MAP_CY-p[k].y)/(float)CZ_MAP_HALF_H);
     return true;
 }
 static bool map_gl_flush(void) {
     glEnd();
     int rc=cz_gl_end_frame(ctx,NULL);
     if (rc<=0) return false;
-    cz_gfx_blit_key(0,34,320,106,cz_gl_output(ctx),CZ_BLACK);
+    cz_gfx_blit_key(0,CZ_MAP_TOP,320,CZ_MAP_HEIGHT,cz_gl_output(ctx),CZ_BLACK);
     return true;
 }
 

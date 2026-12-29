@@ -7,7 +7,7 @@ static u64 *validated;
 static cz_file_t *city_file;
 static unsigned stream_mode = 2, prepare_us, visible_chunks, building_triangles, stream_failures,
                 dma_seen;
-static bool force_detail, have_previous;
+static bool force_detail, have_previous, stream_buildings;
 static bool adaptive_lod = true;
 static bool reference_lod;
 static unsigned lod_reused;
@@ -59,6 +59,7 @@ static void init_crc(void) {
 
 static bool mount_stream(void) {
     unsigned bytes=pack->bytes;
+    stream_buildings=false;
     idx=cz_malloc(44u * pack->entries);
     if (!idx) return false;
     chunk_bounds=idx+32*pack->entries;
@@ -74,6 +75,7 @@ static bool mount_stream(void) {
     for (unsigned i=0;i<pack->entries;i++) {
         const u8 *q=idx+32*i;
         unsigned size=r32(q+24);
+        if (q[8]==7) stream_buildings=true;
         if (!size || size>32768 || size>bytes || r32(q+20)>bytes-size ||
             (q[8]!=1 && q[8]!=2 && q[8]!=7) ||
             (q[8]==2 ? q[9]!=255 : q[9]>3)) goto bad;
@@ -107,7 +109,7 @@ static int chunk_origin(u8 *q, int a) {
 static bool in_view(unsigned i, bool city, cz_map_point_t c, cz_map_point_t d) {
     u8 *q = idx + 32 * i;
     int x = chunk_origin(q, 0) / 8, y = chunk_origin(q, 1) / 8, z = 256;
-    int pad = q[8] == 2 ? 64 * cz_map_view.mpp : 2;
+    int pad = q[8] == 2 ? 16 * cz_map_mpp4(cz_map_view.mpp) : 2;
     if (q[8] == 7) {
         if (!city)
             return false;
@@ -148,9 +150,9 @@ static bool reuse_detail(bool city, cz_map_point_t c, cz_map_point_t d) {
 }
 
 static bool select_tiles(bool city, cz_map_point_t c, bool speculative) {
-    cz_map_point_t d = cz_map_extent(168, 61);
+    cz_map_point_t d = cz_map_extent(168, CZ_MAP_HALF_H + 8);
     int lod = force_detail           ? 0
-              : cz_map_view.mpp == 1 ? 0
+              : cz_map_view.mpp <= 1 ? 0
               : cz_map_view.mpp == 2 ? 1
               : cz_map_view.mpp == 4 ? 2
                                      : 3;
@@ -288,8 +290,9 @@ static cz_map_pixel_t project_point(int x, int y, int h) {
     cz_map_view_t *v = &cz_map_view;
     x -= 8 * v->center.east;
     y -= 8 * v->center.north;
-    return (cz_map_pixel_t){160 + (((i64)x * v->cosine - (i64)y * v->sine) / 16384 + h / 6) / (8 * v->mpp),
-                            87 - (((i64)x * v->sine + (i64)y * v->cosine) / 16384 + h / 2) / (8 * v->mpp)};
+    int units = 2 * cz_map_mpp4(v->mpp); /* CMP1 coordinates are in eighths of a metre. */
+    return (cz_map_pixel_t){160 + (((i64)x * v->cosine - (i64)y * v->sine) / 16384 + h / 6) / units,
+                            CZ_MAP_CY - (((i64)x * v->sine + (i64)y * v->cosine) / 16384 + h / 2) / units};
 }
 /* Render far buildings first for the oblique projection, independently
  * of their SD block and current compass bearing. */
@@ -346,7 +349,7 @@ static bool draw_stream(bool city) {
     order_buildings();
     struct label_box { int left, right, top; } boxes[16];
     unsigned nlabels = 0;
-    int m = cz_map_view.mpp;
+    int m4 = cz_map_mpp4(cz_map_view.mpp);
     used_v3d = false;
     for (int pass = 1; pass <= 8; pass++) {
         if (pass == 5 && !buildings_begin())
@@ -386,11 +389,11 @@ static bool draw_stream(bool city) {
                     memcpy(s, a + 16, a[14]);
                     int w = cz_gfx_text_width(s, &cz_font_6x8);
                     int left = at.x - w / 2, right = left + w;
-                    if (left < 177 && right > 143 && at.y > 64 && at.y < 103)
-                        at.y = 106;
-                    bool fits = w > 0 && left >= 3 && right <= 317 && at.y > 40 &&
-                                at.y < 120 && (at.y >= 64 || right < 288) &&
-                                (at.y < 105 || left > 69);
+                    if (left < 177 && right > 143 && at.y > CZ_MAP_CY - 23 && at.y < CZ_MAP_CY + 16)
+                        at.y = CZ_MAP_CY + 19;
+                    bool fits = w > 0 && left >= 3 && right <= 317 && at.y > CZ_MAP_TOP + 2 &&
+                                at.y < CZ_MAP_BOTTOM - 20 && (at.y >= 41 || right < 242) &&
+                                (at.y >= 33 || left > 144) && (at.y < 138 || left > 69);
                     for (unsigned j = 0; fits && j < nlabels; ++j)
                         if (left < boxes[j].right + 4 && right + 4 > boxes[j].left &&
                             at.y < boxes[j].top + 11 && at.y + 11 > boxes[j].top)
@@ -422,8 +425,8 @@ static bool draw_stream(bool city) {
                         cz_map_pixel_t t[3] = {p[r16(f)], p[r16(f + 2)], p[r16(f + 4)]};
                         if (((t[1].x - t[0].x) * (t[2].y - t[0].y) ==
                                  (t[2].x - t[0].x) * (t[1].y - t[0].y) ||
-                             (t[0].y < 34 && t[1].y < 34 && t[2].y < 34) ||
-                             (t[0].y >= 140 && t[1].y >= 140 && t[2].y >= 140) ||
+                             (t[0].y < CZ_MAP_TOP && t[1].y < CZ_MAP_TOP && t[2].y < CZ_MAP_TOP) ||
+                             (t[0].y >= CZ_MAP_BOTTOM && t[1].y >= CZ_MAP_BOTTOM && t[2].y >= CZ_MAP_BOTTOM) ||
                              (t[0].x < 0 && t[1].x < 0 && t[2].x < 0) ||
                              (t[0].x >= 320 && t[1].x >= 320 && t[2].x >= 320)))
                             continue;
@@ -458,7 +461,7 @@ static bool draw_stream(bool city) {
                         if (pass == 4)
                             cz_gfx_line_w(p[j - 1].x, p[j - 1].y, p[j].x, p[j].y, 1,
                                           CZ_RGB(149, 141, 142));
-                        else if (!road_quad(p[j - 1], p[j], 1 + (pass == 5 ? 5 : 10) / m, pass == 6))
+                        else if (!road_quad(p[j - 1], p[j], CZ_MIN(12, 1 + (pass == 5 ? 20 : 40) / m4), pass == 6))
                             return false;
                     }
             }

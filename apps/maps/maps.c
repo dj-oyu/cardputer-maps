@@ -2,6 +2,7 @@
 #include <cz/ui.h>
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 #include "nav.h"
 #include "tokyo.h"
 #include "view.h"
@@ -26,8 +27,14 @@ static unsigned fix_state;
 static cz_map_nav_t nav;
 static bool buildings, available;
 
-static bool heading, routing;
-static int course, path_count, distance_m;
+static bool heading, routing, hud = true;
+static int bearing, course, path_count, distance_m;
+
+/* Bearing at the top edge of the display, clockwise from north. */
+static int orientation(void)
+{
+    return heading ? course : bearing;
+}
 static cz_map_point_t path[512], trip_target;
 
 static int px(cz_map_point_t p) { return cz_map_pixel(p.east,p.north).x; }
@@ -75,7 +82,7 @@ static void overview(void)
     if (s < 0) s = -s;
     int width = (right-left)*c + (top-bottom)*s;
     int height = (right-left)*s + (top-bottom)*c;
-    while (nav.mpp < 8 && (width > 280*16384*nav.mpp || height > 68*16384*nav.mpp))
+    while (nav.mpp < 8 && (width > 280*16384*nav.mpp || height > 104*16384*nav.mpp))
         nav.mpp *= 2;
 }
 
@@ -103,7 +110,7 @@ static void reset_view(void)
             nav.center=nav.position=(cz_map_point_t){(g->west+g->east)/2,(g->south+g->north)/2};
     }
     heading=routing=false;
-    course=path_count=0;
+    bearing=course=path_count=0;
 }
 
 static void stop_receiver(void)
@@ -166,11 +173,11 @@ static void segment(cz_map_point_t a, cz_map_point_t b, int width, cz_color_t co
 
 static void draw_map(void)
 {
-    cz_rect_t old, area = {0,34,320,140};
+    cz_rect_t old, area = {0,CZ_MAP_TOP,320,CZ_MAP_BOTTOM};
     cz_gfx_get_clip(&old);
     cz_gfx_set_clip(&area);
     if (live_position() && nav.gnss.speed_dkph && nav.gnss.course_valid) course = nav.gnss.course_deg;
-    cz_map_camera(nav.center,nav.mpp,heading ? course : 0);
+    cz_map_camera(nav.center,nav.mpp,orientation());
     if (cz_map_tokyo() || browsing()) cz_map_city(buildings);
     else cz_map_basemap();
     if (!receiving && !browsing() && !routing && !cz_map_trip_active())
@@ -201,7 +208,7 @@ static void draw_map(void)
     bool live = live_position();
     cz_color_t color = live ? BLUE : CORAL;
     if (live && nav.gnss.speed_dkph && nav.gnss.course_valid) {
-        double angle = (heading ? 0 : nav.gnss.course_deg) * (3.141592653589793 / 180);
+        double angle = ((int)nav.gnss.course_deg - orientation()) * (3.141592653589793 / 180);
         int dx = (int)round(13*sin(angle)), dy = (int)round(-13*cos(angle));
         cz_gfx_line_w(x,y,x+dx,y+dy,6,CZ_WHITE);
         cz_gfx_line_w(x,y,x+dx,y+dy,3,INK);
@@ -212,77 +219,66 @@ static void draw_map(void)
     cz_gfx_circle(x,y,2,CZ_WHITE,true);
     }
     if (!nav.follow) {
-        cz_gfx_hline(151,87,19,INK);
-        cz_gfx_vline(160,78,19,INK);
-        cz_gfx_circle(160,87,4,CZ_WHITE,false);
+        cz_gfx_hline(151,CZ_MAP_CY,19,INK);
+        cz_gfx_vline(160,CZ_MAP_CY-9,19,INK);
+        cz_gfx_circle(160,CZ_MAP_CY,4,CZ_WHITE,false);
     }
-    char scale[16];
-    snprintf(scale, sizeof scale, "%d m", nav.mpp * 50);
-    cz_gfx_round_rect(5,119,60,18,4,INK,true);
-    cz_gfx_text(35-cz_gfx_text_width(scale,SMALL)/2,121,scale,SMALL,CZ_WHITE,INK);
-    cz_gfx_hline(10,133,50,MINT);
-    cz_gfx_vline(10,130,4,MINT);
-    cz_gfx_vline(59,130,4,MINT);
-    cz_gfx_circle(304,49,11,INK,true);
-    cz_gfx_text(301,46,"N",SMALL,MINT,INK);
-    cz_gfx_circle(304-9*cz_map_view.sine/16384,49-9*cz_map_view.cosine/16384,2,CORAL,true);
     if (cz_map_tokyo() || browsing()) {
-        const char *credit = buildings ? "(c) OpenStreetMap contributors + PLATEAU" : "(c) OpenStreetMap contributors";
-        cz_gfx_text_right(319,131,credit,&cz_font_5x7,CZ_WHITE,INK);
+        const char *credit = buildings && cz_map_has_buildings() ?
+            "(c) OpenStreetMap contributors + PLATEAU" : "(c) OpenStreetMap contributors";
+        cz_gfx_text_right(319,162,credit,&cz_font_5x7,CZ_WHITE,INK);
     }
     cz_gfx_set_clip(&old);
+}
+
+static void badge(int x, int y, const char *text, cz_color_t fg)
+{
+    cz_gfx_round_rect(x,y,cz_gfx_text_width(text,SMALL)+10,14,4,INK,true);
+    cz_gfx_text(x+5,y+3,text,SMALL,fg,INK);
 }
 
 static void draw(unsigned rate, bool paused)
 {
     draw_map();
+    if (!hud) return;
     char buf[60];
     bool live = live_position();
-    cz_gfx_fill_rect(0,CZ_UI_APP_Y,320,34-CZ_UI_APP_Y,INK);
-    cz_gfx_round_rect(5,15,32,16,4,MINT,true);
-    cz_gfx_text(11,15,receiving?"GPS":browsing()?"MAP":"SIM",BODY,INK,MINT);
-    const char *id=cz_map_pack_name(cz_map_pack_active());
-    snprintf(buf,sizeof buf,"%.12s",id?id:cz_map_tokyo()?"Tokyo Sta":"Port Azure");
-    cz_gfx_text(44,15,buf,BODY,CZ_WHITE,INK);
-    if (heading) cz_gfx_text(142,19,"H-UP",SMALL,CZ_ORANGE,INK);
     if (receiving && !live)
-        snprintf(buf,sizeof buf,"%s",fix_state==CAP_OUTSIDE?"OUTSIDE":fix_state==CAP_LOST?"FIX LOST":"NO FIX");
+        snprintf(buf,sizeof buf,"GPS  %s",fix_state==CAP_OUTSIDE ? "OUTSIDE" :
+                 fix_state==CAP_LOST ? "FIX LOST" : "NO FIX");
     else if (receiving && nav.gnss.hdop10>50)
-        snprintf(buf,sizeof buf,"LOW ACCURACY");
-    else if (browsing() && !receiving)
-        snprintf(buf,sizeof buf,"OFFLINE");
+        snprintf(buf,sizeof buf,"GPS  LOW ACCURACY");
+    else if (receiving)
+        snprintf(buf,sizeof buf,"GPS  %u SAT  %d km/h",nav.gnss.sats,(nav.gnss.speed_dkph+5)/10);
+    else if (browsing())
+        snprintf(buf,sizeof buf,"PLAN");
+    else if (!live || nav.muted)
+        snprintf(buf,sizeof buf,"SIM  %s",live ? "SIGNAL OFF" : "FIX LOST");
     else
-    if (live && !nav.muted)
-        snprintf(buf,sizeof buf,"%u SAT   %d km/h",nav.gnss.sats,(nav.gnss.speed_dkph+5)/10);
-    else
-        snprintf(buf,sizeof buf,"%s",live ? "SIGNAL OFF" : "FIX LOST");
-    cz_gfx_text_right(313,15,buf,BODY,live && !nav.muted ? MINT : CZ_ORANGE,INK);
-    cz_gfx_fill_rect(0,140,320,30,INK);
-    cz_gfx_hline(0,140,320*(int)nav.second/(int)nav.end,MINT);
-    const char *mode = nav.second == nav.end ? "END" : paused ? "PAUSE" : "PLAY";
-    snprintf(buf,sizeof buf,"%02u:%02u %s %ux  %s",nav.second/60,nav.second%60,
-             mode,rate,nav.follow ? "FOLLOW" : "PAN");
-    cz_gfx_text(6,142,buf,BODY,CZ_WHITE,INK);
-    if (nav.pinned && routing) {
-        if (path_count > 0) snprintf(buf,sizeof buf,"WALK %d m",distance_m);
-        else snprintf(buf,sizeof buf,"NO PATH");
-    } else if (nav.pinned) {
-        int dx = nav.pin.east-nav.position.east, dy = nav.pin.north-nav.position.north;
-        snprintf(buf,sizeof buf,"PIN %d m",(int)round(sqrt((double)dx*dx+(double)dy*dy)));
-    } else {
-        snprintf(buf,sizeof buf,"E%d N%d",nav.position.east,nav.position.north);
+        snprintf(buf,sizeof buf,"SIM  %s  %ux  %d km/h",
+                 nav.second==nav.end ? "END" : paused ? "PAUSE" : "PLAY",
+                 rate,(nav.gnss.speed_dkph+5)/10);
+    badge(4,16,buf,(receiving && (!live || nav.gnss.hdop10>50)) || nav.muted ? CZ_ORANGE : MINT);
+
+    /* North stays at the rim in map coordinates. */
+    if (heading || bearing) {
+        snprintf(buf,sizeof buf,heading ? "UP %03d" : "%03d",orientation());
+        badge(286-10-cz_gfx_text_width(buf,SMALL),20,buf,MINT);
     }
-    if (receiving || browsing()) {
-        cz_gfx_fill_rect(0,140,320,30,INK);
-        cz_gfx_text(6,142,receiving?(nav.follow?"FOLLOW":"PAN"):"PLAN",BODY,CZ_WHITE,INK);
-        if (!live && (receiving || !nav.pinned)) snprintf(buf,sizeof buf,"G GPS  A Packs");
-    }
-    cz_gfx_text_right(314,142,buf,BODY,live ? MINT : CZ_ORANGE,INK);
-    if (browsing() && !receiving) {
-        cz_gfx_text(6,159,nav.pinned?"L Steps  W Clear  R Start  Y Saved  D Walk  A Packs":
-                    "R Start  S Find  W Pin  Y Saved  A Packs  G GPS",SMALL,MINT,INK);
-        return;
-    }
+    cz_gfx_circle(303,27,12,INK,true);
+    cz_gfx_text(300,24,"N",SMALL,CZ_WHITE,INK);
+    cz_gfx_circle(303-10*cz_map_view.sine/16384,27-10*cz_map_view.cosine/16384,2,CORAL,true);
+
+    /* A 40-pixel bar is an exact number of metres at all six scales. */
+    snprintf(buf,sizeof buf,"%d m",10*cz_map_mpp4(nav.mpp));
+    cz_gfx_round_rect(4,148,56,19,4,INK,true);
+    cz_gfx_text(32-cz_gfx_text_width(buf,SMALL)/2,150,buf,SMALL,CZ_WHITE,INK);
+    cz_gfx_hline(12,162,40,MINT);
+    cz_gfx_vline(12,159,4,MINT);
+    cz_gfx_vline(51,159,4,MINT);
+    badge(66,153,"H Help",CZ_WHITE);
+
+    if (!nav.pinned || (receiving && !live)) return;
     if (routing && path_count>0 && live && !nav.muted) {
         static const char *const cues[]={"Start","Left","Right","Back","End"};
         cz_map_step_t next[3];
@@ -291,20 +287,23 @@ static void draw(unsigned rate, bool paused)
         if (gap>5) snprintf(buf,sizeof buf,"Start gap %d m",gap);
         else if (path_count==1) snprintf(buf,sizeof buf,"End gap %d m",
                 (int)round(hypot(nav.pin.east-path[0].east,nav.pin.north-path[0].north)));
-        else snprintf(buf,sizeof buf,"%s in %d m",cues[next[1].action],next[1].metres);
-        cz_gfx_text(6,159,buf,SMALL,MINT,INK);
-        cz_gfx_text_right(314,159,receiving?"L Steps  Y Saved  W Clear":"P Sim  L Steps  Y Saved  W Clear",SMALL,CZ_WHITE,INK);
-        return;
-    }
-    cz_gfx_text(6,159,routing && nav.pinned ? "L Steps  D Direct  W Clear  Enter Follow  H Help" :
-                cz_map_tokyo() ? "M Maps  S Find  Y Saved  W Pin  D Walk  H Help" :
-                "M Maps  S Search  W Pin  I/O Zoom  H Help",SMALL,CZ_WHITE,INK);
+        else snprintf(buf,sizeof buf,"%s in %d m   Walk %d m",
+                      cues[next[1].action],next[1].metres,distance_m);
+    } else if (routing && path_count>0)
+        snprintf(buf,sizeof buf,"Walk %d m",distance_m);
+    else if (routing)
+        snprintf(buf,sizeof buf,"No path");
+    else
+        snprintf(buf,sizeof buf,"Pin %d m",(int)round(hypot(nav.pin.east-nav.position.east,
+                                                        nav.pin.north-nav.position.north)));
+    badge(4,131,buf,MINT);
 }
 
 #if defined(CZ_MAP_BENCH) && defined(CZ_V3D_STALL_BENCH)
 /* Recreate the same three viewpoints as mapbench, with the navigation UI. */
 void map_profile_draw(bool boxes, unsigned k)
 {
+    bearing = 0;
     if (k >= 200) {
         /* Same station, isolate zoom from rotation in two 48-view legs. */
         unsigned i = k - 200;
@@ -348,20 +347,67 @@ void map_profile_reset(void) { cz_map_reset(&nav); }
 
 static void help(void)
 {
-    static const char *rows[] = {
-        "Arrows  Pan           Enter  Follow",
-        "S Find  V Search mode W      Pin / clear",
-        "D       Walk / direct U      Heading up",
-        "I/O Zoom  3 Buildings  A Local packs",
-        "Space   Play/pause    N      Step 1 sec",
-        "T       Speed         R      Restart",
-        "G       GPS / SIM     M      Regions",
+    if (cz_map_region_active()) {
+        const char *rows[] = {
+            "Arrows  Pan       I/O    Zoom",
+            "M Maps   J Japan   K Kanto   B Hokkaido",
+            "Tab HUD           Enter / Esc  Return",
+            cz_map_sapporo() ? "S Find    Y Saved    A Set start" : "S Open Sapporo",
+            cz_map_sapporo() ? "W Pin     D Walk     L Steps" : "",
+        };
+        cz_gfx_fill_rect(0,CZ_UI_APP_Y,320,CZ_UI_APP_H,INK);
+        cz_gfx_text(8,14,"REGION CONTROLS",BODY,MINT,INK);
+        cz_gfx_text_right(312,18,"H / Esc  Close",SMALL,MINT,INK);
+        for (unsigned i=0; i<CZ_ARRAY_SIZE(rows); ++i)
+            cz_gfx_text(12,42+20*i,rows[i],SMALL,CZ_WHITE,INK);
+        return;
+    }
+    bool plan = browsing() && !receiving;
+    bool sim = !receiving && !plan;
+    const char *rows[] = {
+        "Arrows  Pan        Enter  Follow",
+        "I/O     Zoom       Q/E    Rotate 15",
+        "0       North up   U      Course up",
+        "3       Buildings  Tab    HUD",
+        "S       Find       V      Search mode",
+        "W       Pin/clear  Y      Saved",
+        "D       Walk/line  L      Steps",
+        "A       Packs      M      Regions",
+        "J Japan     K Kanto     B Hokkaido",
+        sim ? "Space   Play/pause  T Speed  N Step" :
+        plan ? "R       Start at map centre" : "Enter   Return to GPS position",
+        sim ? "R Reset    P Simulate walk    G GPS" :
+        plan ? "G       Use GPS" : "G       Stop GPS",
     };
     cz_gfx_fill_rect(0,CZ_UI_APP_Y,320,CZ_UI_APP_H,INK);
-    cz_gfx_text(10,15,receiving?"MAPS   /   GNSS":"MAPS   /   OFFLINE",BODY,MINT,INK);
-    for (unsigned i = 0; i < CZ_ARRAY_SIZE(rows); ++i)
-        cz_gfx_text(10,34+16*i,rows[i],BODY,CZ_WHITE,INK);
-    cz_gfx_text(10,151,cz_map_has_graph() ? "Esc Back   P Sim   L Steps   Y Saved" : "Esc Back   Walk needs a graph",BODY,MINT,INK);
+    cz_gfx_text(8,14,"MAP CONTROLS",BODY,MINT,INK);
+    cz_gfx_text_right(312,18,"H / Esc  Close",SMALL,MINT,INK);
+    for (unsigned i=0; i<CZ_ARRAY_SIZE(rows); ++i)
+        cz_gfx_text(16,34+12*i,rows[i],SMALL,CZ_WHITE,INK);
+}
+
+/* The OS owns the status bar and fits the title around its indicators. */
+static void map_title(char *previous)
+{
+    char title[40];
+    if (cz_map_region_active()) {
+        snprintf(title,sizeof title,"Maps");
+    } else {
+        const char *id=cz_map_pack_name(cz_map_pack_active());
+        const char *name=!id ? (cz_map_tokyo() ? "Tokyo" : "Port Azure") :
+                         !strcmp(id,"tokyo") || !strcmp(id,"tokyo-local") ? "Tokyo" :
+                         !strcmp(id,"sapporo") ? "Sapporo" : id;
+        int m=cz_map_mpp4(nav.mpp);
+        char zoom[12];
+        if (m<4) snprintf(zoom,sizeof zoom,"%s",m==1 ? "0.25" : "0.5");
+        else snprintf(zoom,sizeof zoom,"%d",m/4);
+        snprintf(title,sizeof title,"%.15s  %.4s m/px%s",name,zoom,hud ? "" :
+                 receiving ? " GPS" : browsing() ? "" : " SIM");
+    }
+    if (strcmp(previous,title)) {
+        cz_ui_set_title(title);
+        strcpy(previous,title);
+    }
 }
 
 static void maps_main(void *arg)
@@ -374,6 +420,8 @@ static void maps_main(void *arg)
     available = cz_map_open_city();
     receiving=false;
     buildings=available;
+    hud=true;
+    char previous_title[40]={0};
     reset_view();
     bool paused=cz_map_pack_active()>=0, guide=false;
     unsigned rate = 8;
@@ -383,8 +431,9 @@ static void maps_main(void *arg)
         int period = guide || paused || nav.second == nav.end ? 0 : rate == 1 ? 1000 : 250;
         if (receiving) period=1000;
         if (period != timer) cz_ui_set_tick(timer = period);
+        map_title(previous_title);
         if (guide) help();
-        else if (cz_map_region_active()) cz_map_region_draw(&nav,receiving,browsing());
+        else if (cz_map_region_active()) cz_map_region_draw(&nav,receiving,browsing(),hud);
         else draw(rate,paused);
         cz_gfx_present();
         cz_ui_event_t ev;
@@ -394,6 +443,7 @@ wait_for_input:
             type = cz_ui_get_event(&ev,-1);
         } while (type == CZ_UI_EV_KEY && !cz_ui_key_down(&ev));
         if (type == CZ_UI_EV_QUIT) break;
+        if (type == CZ_UI_EV_REDRAW) previous_title[0]=0;
         if (receiving && type==CZ_UI_EV_TICK) {
             if (!read_fix()) goto wait_for_input;
             continue;
@@ -442,7 +492,8 @@ wait_for_input:
             (key==CZ_KEY_P || key==CZ_KEY_N || key==CZ_KEY_T || key==CZ_KEY_SPACE || key==CZ_KEY_R))
             continue;
         if (key == CZ_KEY_M || key == CZ_KEY_J || key == CZ_KEY_K || key == CZ_KEY_B ||
-            (cz_map_region_active() && key != CZ_KEY_SPACE && key != CZ_KEY_V && key != CZ_KEY_T && key != CZ_KEY_N)) {
+            (cz_map_region_active() && key != CZ_KEY_H && key != CZ_KEY_TAB &&
+             key != CZ_KEY_SPACE && key != CZ_KEY_V && key != CZ_KEY_T && key != CZ_KEY_N)) {
             cz_ui_set_tick(0);
             timer = 0;
             cz_map_region_key(key,backend);
@@ -505,7 +556,23 @@ wait_for_input:
                 nav.mpp = 1;
             }
             break;
-        case CZ_KEY_U: heading = !heading; break;
+        case CZ_KEY_Q: case CZ_KEY_E:
+            bearing=(orientation()+(key==CZ_KEY_E ? 15 : 345))%360;
+            heading=false;
+            break;
+        case CZ_KEY_0:
+            bearing=0;
+            heading=false;
+            break;
+        case CZ_KEY_U:
+            if (!heading && !live_position()) {
+                cz_ui_toast("Course up needs a fix",1000);
+                break;
+            }
+            heading=!heading;
+            bearing=0;
+            break;
+        case CZ_KEY_TAB: hud=!hud; break;
         case CZ_KEY_D:
             if (!cz_map_has_graph()) cz_ui_toast("No walking graph in this map",1500);
             else if (!nav.pinned) destination(nav.center);
@@ -515,7 +582,10 @@ wait_for_input:
             }
             break;
         case CZ_KEY_3:
-            if (available) buildings=!buildings;
+            if (available && cz_map_has_buildings()) {
+                buildings=!buildings;
+                cz_ui_toast(buildings ? "Buildings on" : "Buildings off",700);
+            } else cz_ui_toast("No buildings in this map",1000);
             break;
         case CZ_KEY_H: guide = true; break;
         case CZ_KEY_R:
@@ -532,8 +602,12 @@ wait_for_input:
             else destination(nav.center);
             break;
         case CZ_KEY_ENTER: nav.follow = true; nav.center = nav.position; break;
-        case CZ_KEY_I: if (nav.mpp > 1) nav.mpp /= 2; break;
-        case CZ_KEY_O: if (nav.mpp < 8) nav.mpp *= 2; break;
+        case CZ_KEY_I:
+            nav.mpp=nav.mpp>1 ? nav.mpp/2 : nav.mpp==1 ? -1 : -2;
+            break;
+        case CZ_KEY_O:
+            nav.mpp=nav.mpp==-2 ? -1 : nav.mpp==-1 ? 1 : CZ_MIN(8,nav.mpp*2);
+            break;
         case CZ_KEY_LEFT: case CZ_KEY_RIGHT: case CZ_KEY_UP: case CZ_KEY_DOWN:
             nav.follow = false;
             nav.center = cz_map_pan(((key == CZ_KEY_RIGHT)-(key == CZ_KEY_LEFT))*32,

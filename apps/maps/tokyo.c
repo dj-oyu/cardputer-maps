@@ -54,6 +54,11 @@ static bool load(layer_t *layer, const char *path, bool buildings)
 
 #include "sd_city.inc"
 
+bool cz_map_has_buildings(void)
+{
+    return city_file ? stream_buildings : skyline.data != NULL;
+}
+
 static bool open_pack(int i)
 {
     pack=&packs[i];
@@ -156,7 +161,7 @@ static bool label_pass;
 
 static void draw_record(const u8 *d, const cz_map_pixel_t *p)
 {
-    int mpp = cz_map_view.mpp;
+    int mpp4 = cz_map_mpp4(cz_map_view.mpp);
     int kind = d[0], n = d[2];
     if (kind!=5 && kind!=6 && kind!=7 && kind!=10 && (kind!=8 || label_pass))
         finish_roads();
@@ -177,11 +182,11 @@ static void draw_record(const u8 *d, const cz_map_pixel_t *p)
         b = CZ_MAX(b,y);
     }
     if (kind == 10) {
-        int h = 1+d[1]/(2*mpp);
-        if (r+h/3 >= 0 && l < 320 && b >= 34 && t-h < 140) {
+        int h = 1+2*d[1]/mpp4;
+        if (r+h/3 >= 0 && l < 320 && b >= CZ_MAP_TOP && t-h < CZ_MAP_BOTTOM) {
             if (n == 4) tower(p,h);
         }
-    } else if (r >= -6 && l < 326 && b >= 28 && t < 146) {
+    } else if (r >= -9 && l < 329 && b >= CZ_MAP_TOP-9 && t < CZ_MAP_BOTTOM+9) {
         if (kind == 8) {
             static const char *const labels[] = {"", "Tokyo Sta", "JP Tower", "Marunouchi",
                 "Wadakura", "Gaien", "Forum", "Oazo"};
@@ -189,13 +194,14 @@ static void draw_record(const u8 *d, const cz_map_pixel_t *p)
             const char *name = cz_map_sapporo() ? "Sapporo Sta" : labels[d[1]];
             int width = cz_gfx_text_width(name,&cz_font_6x8);
             int x = l-width/2;
-            if (x < 179 && x+width > 141 && t >= 71 && t <= 103) t = 106;
-            if (x < 3 || x+width > 315 || t < 41 || t > 119 || (t < 65 && x+width > 290)) return;
+            if (x < 179 && x+width > 141 && t >= CZ_MAP_CY-16 && t <= CZ_MAP_CY+16) t = CZ_MAP_CY+19;
+            if (x < 3 || x+width > 315 || t < CZ_MAP_TOP+7 || t > CZ_MAP_BOTTOM-21 ||
+                (t < 46 && x+width > 242) || (t < 37 && x < 144)) return;
             cz_gfx_round_rect(x-2,t-5,width+4,11,3,CZ_WHITE,true);
             cz_gfx_text(x,t-4,name,&cz_font_6x8,CZ_RGB(36,63,72),CZ_WHITE);
         } else if (kind <= 3) cz_map_fill(p,n,colors[kind],255);
         else if (kind <= 6) {
-            int w = kind == 4 ? 1 : 1 + (kind == 5 ? 5 : 10)/mpp;
+            int w = kind == 4 ? 1 : CZ_MIN(12, 1 + (kind == 5 ? 20 : 40)/mpp4);
             MP_START(t_road);
             for (int i=1; i<n; ++i) {
                 if (kind==4 || !gpu_roads)
@@ -239,7 +245,7 @@ static void render(layer_t layer)
 static void clear_map(void)
 {
     replay_roads=false;
-    cz_gfx_fill_rect(0,34,320,106,CZ_RGB(240,236,224));
+    cz_gfx_fill_rect(0,CZ_MAP_TOP,320,CZ_MAP_HEIGHT,CZ_RGB(240,236,224));
     for (unsigned i = 0; i < CZ_ARRAY_SIZE(labels); ++i) labels[i][0] = 0;
 }
 
@@ -270,7 +276,7 @@ void cz_map_city(bool buildings)
     MP_START(t_city);
     clear_map();
     label_pass = false;
-    cz_map_point_t c = cz_map_view.center, d = cz_map_extent(168,61);
+    cz_map_point_t c = cz_map_view.center, d = cz_map_extent(168,CZ_MAP_HALF_H+8);
     if (tiled && !cz_map_tiles_draw(c.east-d.east,c.north-d.north,
                                     c.east+d.east,c.north+d.north,visit)) {
         cz_map_tiles_close();
@@ -371,7 +377,7 @@ static int mapbench(cz_tty_t *tty,int argc,char **argv)
     cz_gfx_ctx_t ctx;
     cz_gfx_ctx_init(&ctx,pix,320,170,1,NULL,NULL);
     cz_gfx_ctx_t *old=cz_gfx_ctx_bind(NULL,&ctx);
-    cz_rect_t clip={0,34,320,140};
+    cz_rect_t clip={0,CZ_MAP_TOP,320,CZ_MAP_BOTTOM};
     if (!lcd || city) cz_gfx_set_clip(&clip);
     else {
         clip = (cz_rect_t){0,CZ_UI_APP_Y,320,170};
@@ -430,7 +436,7 @@ static int mapbench(cz_tty_t *tty,int argc,char **argv)
             cz_display_get_stats(&b);
             if (error || b.errors != a.errors || !cz_display_is_on()) { rc=4; break; }
             unsigned digest=2166136261u;
-            for (int x=34*320; x<140*320; ++x) digest=(digest^pix[x])*16777619u;
+            for (int x=CZ_MAP_TOP*320; x<CZ_MAP_BOTTOM*320; ++x) digest=(digest^pix[x])*16777619u;
             cz_tty_printf(tty,"stage %d %d %u %u %u %u %u %u %u %u %u %u %d ",
                 j,i,us,profile.us[MP_CITY],profile.us[MP_ROAD],profile.us[MP_TOWER],
                 profile.us[MP_SUBMIT],profile.us[MP_BLIT],profile.us[MP_YIELD],
@@ -442,9 +448,9 @@ static int mapbench(cz_tty_t *tty,int argc,char **argv)
             if (!j && i==3 && cz_write_file("/tmp/stage.565",pix,320*170*2)) {rc=3; break;}
             continue;
         }
-        u16 *out=pix+34*320;
+        u16 *out=pix+CZ_MAP_TOP*320;
         unsigned hash=2166136261u;
-        for(int x=0;x<320*106;x++) hash=(hash^out[x])*16777619u;
+        for(int x=0;x<320*CZ_MAP_HEIGHT;x++) hash=(hash^out[x])*16777619u;
         cz_tty_printf(tty,"map j=%d i=%d us=%u n=%d hash=%08x counts=",j,i,us,n,hash);
         for(int e=0;e<16;e++) {
             unsigned sum=0;
@@ -455,7 +461,7 @@ static int mapbench(cz_tty_t *tty,int argc,char **argv)
         if(!j) {
             char path[]="/tmp/map0.565";
             path[8]='0'+i;
-            if(cz_write_file(path,out,320*106*2)){rc=3;break;}
+            if(cz_write_file(path,out,320*CZ_MAP_HEIGHT*2)){rc=3;break;}
         }
         cz_yield();
     }

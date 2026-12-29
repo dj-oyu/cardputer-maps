@@ -1,6 +1,20 @@
 #pragma once
 #include "atlas.h"
 
+enum {
+    CZ_MAP_TOP = 12, CZ_MAP_BOTTOM = 170,
+    CZ_MAP_HEIGHT = CZ_MAP_BOTTOM - CZ_MAP_TOP,
+    CZ_MAP_HALF_H = CZ_MAP_HEIGHT / 2,
+    CZ_MAP_CY = CZ_MAP_TOP + CZ_MAP_HALF_H
+};
+
+/* Retain whole metres per pixel for the existing scales. -1 and -2
+ * represent half and quarter metres. Compute in quarter metres. */
+static inline int cz_map_mpp4(int mpp)
+{
+    return mpp == -2 ? 1 : mpp == -1 ? 2 : mpp * 4;
+}
+
 /* Clockwise course from north. Rotate the world in the opposite direction.
  * Coefficients are Q14. Inputs are bounded local metres. */
 typedef struct { int x, y; } cz_map_pixel_t;
@@ -18,7 +32,7 @@ static inline cz_map_pixel_t cz_map_pixel(int east, int north)
 {
     const cz_map_view_t *v = &cz_map_view;
     int e = east - v->center.east, n = north - v->center.north;
-    int scale = v->mpp * 16384;
+    int scale = cz_map_mpp4(v->mpp) * 4096;
     return (cz_map_pixel_t){160 + (e*v->cosine - n*v->sine)/scale,
-                           87 - (e*v->sine + n*v->cosine)/scale};
+                           CZ_MAP_CY - (e*v->sine + n*v->cosine)/scale};
 }

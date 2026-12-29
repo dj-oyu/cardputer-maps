@@ -15,7 +15,7 @@ typedef struct {
 
 /* A fixed rotated view at 2 m/px. The scale is folded into the clip planes. */
 static const float matrix[]={13107,-9830,-9830,-13107};
-static const float planes[]={-168*32768,168*32768,-61*32768,61*32768};
+static const float planes[]={-168*32768,168*32768,-(CZ_MAP_HALF_H+8)*32768,(CZ_MAP_HALF_H+8)*32768};
 
 static unsigned extract(sample_t *s, const u8 *p, size_t bytes, bool boxes)
 {

@@ -103,7 +103,7 @@ static int tokyo_bench(cz_tty_t *tty, int argc, char **argv) {
         if (!fast) {
             u64 h = cz_time_us();
             u32 hash = 2166136261u;
-            for (int j = 34 * 320; j < 140 * 320; j++)
+            for (int j = CZ_MAP_TOP * 320; j < CZ_MAP_BOTTOM * 320; j++)
                 hash = (hash ^ pix[j]) * 16777619u;
             v->hash = hash;
             hash_us += cz_time_us() - h;

@@ -5,10 +5,16 @@ on a PC, then reopen Maps. The app tries installed packs first, then the
 [Tokyo preview](modules/maps.md#private-tokyo-test-image). Without local
 data it opens the fictional town. Roads start on GL. **3** shows or hides
 buildings where available. Arrows pan, **I/O** zoom and **Enter** follows
-your position again.
+your position again. The local map fills the 320 × 158 area below the OS
+status bar. The title shows the pack and metres per pixel. The UI is in English.
+
+* **I/O** select 0.25, 0.5, 1, 2, 4 or 8 m/px in a local map. At maximum
+  magnification, a north-up arrow step moves 8 m horizontally or 6 m vertically.
+* **Tab** hides or restores the HUD. The route, pins, position, attribution
+  and OS bar remain. **H** opens controls even when the HUD is hidden.
 
 * **A** in the local view selects an installed city pack. A change resets
-  the view and pin. **MAP** means offline browsing. **SIM** means the
+  the view and pin. **PLAN** marks offline browsing of a local pack. **SIM** means the
   virtual receiver is active. The Tokyo simulation walks towards Kokyo Gaien.
 * **G** in a city pack or the Tokyo preview starts or stops the Cap LoRa
   receiver. **GPS** identifies live reception. **NO FIX** means no current
@@ -43,8 +49,10 @@ your position again.
   from its first mapped point to its last. This resets the trail. **R**
   restores the original Tokyo walk. Changing the pin changes directions
   while the simulation continues until you press **P** again or reset.
-* **U** switches between north up and course up (H-UP). The red dot on the
-  compass points north. Panning follows the screen axes in either mode.
+* **Q/E** decrease or increase the bearing at the top of the local map by
+  15 degrees. Turning manually leaves course tracking. **0** sets north up
+  without moving or zooming. **U** toggles course up with a live position.
+  The red dot points north. Panning follows the screen axes.
 * **S** searches for a name or type such as `cafe`. Enter an empty query
   for nearby places. Empty city queries use the selected backend to compute
   squared distances. Use arrows and **Enter** to select a destination.
@@ -63,7 +71,7 @@ your position again.
   **T** cycles 8x, 32x and 1x. **R** restarts and clears the pin and track.
 * In the fictional town, **G** cuts or restores the virtual signal. After three simulated seconds
   the last known position turns red. Missing fixes leave gaps in the track.
-* **H** opens help and suspends playback. **Esc** closes help or exits Maps.
+* **H** opens help and suspends playback. **H** or **Esc** closes help. **Esc** exits the local map.
 
 The UTF-8 console accepts `mapvec neon こーひーでひとやすみ` and
 `mapvec qpu coffee`. These commands show up to five results relative to

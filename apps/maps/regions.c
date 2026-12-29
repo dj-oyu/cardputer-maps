@@ -71,8 +71,8 @@ static void draw_plan(void)
     cz_map_pixel_t p=cz_map_pixel(start.east,start.north);
     cz_gfx_circle(p.x,p.y,7,INK,true);
     cz_gfx_text(p.x-3,p.y-4,"A",&cz_font_6x8,MINT,INK);
-    cz_gfx_hline(154,87,13,INK);
-    cz_gfx_vline(160,81,13,INK);
+    cz_gfx_hline(154,CZ_MAP_CY,13,INK);
+    cz_gfx_vline(160,CZ_MAP_CY-6,13,INK);
 }
 
 static int word(const u8 *d) { return (i16)(d[0] | (d[1]<<8)); }
@@ -157,13 +157,13 @@ static cz_map_pixel_t screen(int x, int y)
     /* Atlas coordinates use 100 m units. Fit the long axis of Japan
      * along the LCD. Regional and street views are north-up. */
     if (area == MAP_JAPAN)
-        return (cz_map_pixel_t){160+(78*dx+63*dy)/v.scale,88+(63*dx-78*dy)/v.scale};
-    return (cz_map_pixel_t){160+100*dx/v.scale,88-100*dy/v.scale};
+        return (cz_map_pixel_t){160+(78*dx+63*dy)/v.scale,CZ_MAP_CY+(63*dx-78*dy)/v.scale};
+    return (cz_map_pixel_t){160+100*dx/v.scale,CZ_MAP_CY-100*dy/v.scale};
 }
 
 static void atlas(const cz_map_nav_t *nav, bool gps, bool browse)
 {
-    cz_gfx_fill_rect(0,34,320,106,SEA);
+    cz_gfx_fill_rect(0,CZ_MAP_TOP,320,CZ_MAP_HEIGHT,SEA);
     cz_map_pixel_t p[128];
     cz_rect_t taken[20];
     int used = 0;
@@ -177,19 +177,19 @@ static void atlas(const cz_map_nav_t *nav, bool gps, bool browse)
         const u8 *r=data+off;
         int k=r[0], n=r[2];
         off += 4+4*n+(k==4 ? 24 : 0);
-        int l=320,t=140,b=34,right=0;
+        int l=320,t=CZ_MAP_BOTTOM,b=CZ_MAP_TOP,right=0;
         for (int i=0; i<n; ++i) {
             p[i]=screen(word(r+4+4*i),word(r+6+4*i));
             l=CZ_MIN(l,p[i].x); right=CZ_MAX(right,p[i].x);
             t=CZ_MIN(t,p[i].y); b=CZ_MAX(b,p[i].y);
         }
-        if (right<0 || b<34 || l>=320 || t>=140) continue;
+        if (right<0 || b<CZ_MAP_TOP || l>=320 || t>=CZ_MAP_BOTTOM) continue;
         if (k==4) {
             int x=p[0].x, y=p[0].y;
             const char *name=(const char *)r+8;
             int w=cz_gfx_text_width(name,&cz_font_6x8);
             int left = x+4+w<318 ? x+4 : x-w-4;
-            if (left<1 || y<40 || y>133 || used>=20 || (y>118 && left<68)) continue;
+            if (left<1 || y<CZ_MAP_TOP+6 || y>CZ_MAP_BOTTOM-7 || used>=20 || (y>145 && left<114)) continue;
             cz_rect_t box={left-2,y-6,left+w+2,y+6};
             bool overlap=false;
             for (int i=0; i<used; ++i)
@@ -208,15 +208,15 @@ static void atlas(const cz_map_nav_t *nav, bool gps, bool browse)
         for (int i=1; i<n; ++i)
             cz_gfx_line(p[i-1].x,p[i-1].y,p[i].x,p[i].y,c);
     }
-    if ((gps ? nav->gnss.valid : !browse && cz_map_tokyo()) && fix.x>=0 && fix.x<320 && fix.y>=34 && fix.y<140) {
+    if ((gps ? nav->gnss.valid : !browse && cz_map_tokyo()) && fix.x>=0 && fix.x<320 && fix.y>=CZ_MAP_TOP && fix.y<CZ_MAP_BOTTOM) {
         cz_gfx_circle(fix.x,fix.y,5,CZ_WHITE,true);
         cz_gfx_circle(fix.x,fix.y,4,(gps || cz_map_live(nav))?CZ_RGB(31,81,209):CZ_RED,true);
     }
 }
 
-void cz_map_region_draw(const cz_map_nav_t *nav, bool gps, bool browse)
+void cz_map_region_draw(const cz_map_nav_t *nav, bool gps, bool browse, bool hud)
 {
-    cz_rect_t old, map={0,34,320,140};
+    cz_rect_t old, map={0,CZ_MAP_TOP,320,CZ_MAP_BOTTOM};
     cz_gfx_get_clip(&old);
     cz_gfx_set_clip(&map);
     camera_t v=cameras[area];
@@ -235,34 +235,26 @@ void cz_map_region_draw(const cz_map_nav_t *nav, bool gps, bool browse)
             cz_gfx_circle(q.x,q.y,6,CZ_WHITE,true);
             cz_gfx_circle(q.x,q.y,4,CZ_RED,true);
         }
-        cz_gfx_text_right(318,131,"(c) OpenStreetMap contributors",&cz_font_5x7,CZ_WHITE,INK);
+        cz_gfx_text_right(318,162,"(c) OpenStreetMap contributors",&cz_font_5x7,CZ_WHITE,INK);
     } else atlas(nav,gps,browse);
-    char buf[58];
-    if (cz_map_sapporo()) snprintf(buf,sizeof buf,"%d m",v.scale*40);
-    else snprintf(buf,sizeof buf,"%d km",v.scale*40/1000);
-    cz_gfx_fill_rect(4,120,52,18,INK);
-    cz_gfx_text(8,122,buf,&cz_font_6x8,MINT,INK);
-    cz_gfx_hline(9,134,40,CZ_WHITE);
     cz_gfx_set_clip(&old);
-    cz_gfx_fill_rect(0,CZ_UI_APP_Y,320,34-CZ_UI_APP_Y,INK);
-    cz_gfx_text(6,15,names[area],&cz_font_8x16,MINT,INK);
-    if (area==MAP_JAPAN) cz_gfx_text(65,19,"N 39 deg right",&cz_font_6x8,CZ_WHITE,INK);
-    if (gps) snprintf(buf,sizeof buf,"%s",nav->gnss.valid?"GPS FIX":"GPS NO FIX");
-    else if (browse) snprintf(buf,sizeof buf,"OFFLINE");
-    else snprintf(buf,sizeof buf,"SIM %s %02u:%02u",!cz_map_tokyo() ? "DEMO" :
-             cz_map_live(nav) ? "Tokyo" : "Lost",nav->second/60,nav->second%60);
-    cz_gfx_text_right(314,15,buf,&cz_font_8x16,CZ_WHITE,INK);
-    cz_gfx_fill_rect(0,140,320,30,INK);
-    if (cz_map_sapporo()) {
-        if (points>0) snprintf(buf,sizeof buf,"PLAN   Walk %d m",metres);
-        else snprintf(buf,sizeof buf,"%s",selected ? "PLAN   No path" : "PLAN   S Find");
-        cz_gfx_text(6,141,buf,&cz_font_8x16,MINT,INK);
-        cz_gfx_text_right(314,141,"A Start   W Pin",&cz_font_8x16,CZ_WHITE,INK);
-        cz_gfx_text(6,159,"S Find  Y Saved  D Walk  L Steps  I/O Zoom  Enter GPS",&cz_font_6x8,CZ_WHITE,INK);
-        return;
+    if (!hud) return;
+    char buf[48];
+    if (cz_map_sapporo()) snprintf(buf,sizeof buf,"%d m",10*cz_map_mpp4(v.scale));
+    else snprintf(buf,sizeof buf,"%d km",v.scale*40/1000);
+    cz_gfx_fill_rect(4,148,54,19,INK);
+    cz_gfx_text(8,150,buf,&cz_font_6x8,MINT,INK);
+    cz_gfx_hline(9,162,40,CZ_WHITE);
+    cz_gfx_text(66,155,"H Help",&cz_font_6x8,CZ_WHITE,INK);
+    const char *mode = gps ? (nav->gnss.valid ? "GPS" : "NO FIX") : browse ? "MAP" : "SIM";
+    snprintf(buf,sizeof buf,"%s  %s",names[area],mode);
+    cz_gfx_text(5,16,buf,&cz_font_6x8,MINT,INK);
+    if (area==MAP_JAPAN) cz_gfx_text_right(315,16,"N 39 deg right",&cz_font_6x8,CZ_WHITE,INK);
+    if (cz_map_sapporo() && selected) {
+        if (points>0) snprintf(buf,sizeof buf,"Walk %d m",metres);
+        else snprintf(buf,sizeof buf,"No path");
+        cz_gfx_text_right(314,16,buf,&cz_font_6x8,MINT,INK);
     }
-    cz_gfx_text(6,141,"J Japan   K Kanto   B Hokkaido   M Maps",&cz_font_8x16,MINT,INK);
-    cz_gfx_text(6,159,"S Sapporo   Arrows Pan   I/O Zoom   Enter GPS",&cz_font_6x8,CZ_WHITE,INK);
 }
 
 void cz_map_region_key(int key, int backend)
@@ -315,13 +307,16 @@ void cz_map_region_key(int key, int backend)
         return;
     }
     if (key==CZ_KEY_ESC || key==CZ_KEY_ENTER) { cz_map_region_close(); return; }
-    if (key==CZ_KEY_I) v->scale=CZ_MAX(cz_map_sapporo()?1:250,(v->scale+1)/2);
-    if (key==CZ_KEY_O) v->scale=CZ_MIN(cz_map_sapporo()?16:20000,v->scale*2);
+    if (key==CZ_KEY_I) {
+        if (cz_map_sapporo() && v->scale<=1) v->scale=v->scale==1 ? -1 : -2;
+        else v->scale=CZ_MAX(cz_map_sapporo()?1:250,(v->scale+1)/2);
+    }
+    if (key==CZ_KEY_O) v->scale=v->scale<0 ? (v->scale==-2 ? -1 : 1) : CZ_MIN(cz_map_sapporo()?16:20000,v->scale*2);
     int dx=((key==CZ_KEY_RIGHT)-(key==CZ_KEY_LEFT))*32;
     int dy=((key==CZ_KEY_UP)-(key==CZ_KEY_DOWN))*24;
     if (cz_map_sapporo()) {
-        v->x=CZ_CLAMP(v->x+dx*v->scale,-700,700);
-        v->y=CZ_CLAMP(v->y+dy*v->scale,-530,530);
+        v->x=CZ_CLAMP(v->x+dx*cz_map_mpp4(v->scale)/4,-700,700);
+        v->y=CZ_CLAMP(v->y+dy*cz_map_mpp4(v->scale)/4,-530,530);
     } else {
         int e=area ? dx*100 : 78*dx-63*dy;
         int n=area ? dy*100 : 63*dx+78*dy;

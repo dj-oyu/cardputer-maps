@@ -65,9 +65,10 @@ static inline bool project_points(const float *xy, unsigned n, int backend,
     if (!n || n>PROJ_POINTS) return false;
     float c=cz_map_view.cosine, s=cz_map_view.sine;
     float m[]={c,-s,-s,-c};
-    float scale=16384*cz_map_view.mpp;
+    float scale=4096*cz_map_mpp4(cz_map_view.mpp);
     /* Keep line caps, integer rounding and the tallest extrusion in the batch. */
-    const float bounds[]={(-168-roof/3)*scale,168*scale,-61*scale,(61+roof)*scale};
+    const int ylimit = CZ_MAP_HALF_H + 8;
+    const float bounds[]={(-168-roof/3)*scale,168*scale,-ylimit*scale,(ylimit+roof)*scale};
     if (backend==PROJ_QPU) {
         if (cz_map_qpu_xy(xy,n,m,result,bounds,codes,12,NULL,NULL)) return false;
     } else {
@@ -77,7 +78,7 @@ static inline bool project_points(const float *xy, unsigned n, int backend,
     for (unsigned i=0; i<n; ++i) {
         float x=result[2*i]/scale, y=result[2*i+1]/scale;
         if (!(x>=-4096 && x<=4096 && y>=-4096 && y<=4096)) return false;
-        pixels[i]=(cz_map_pixel_t){160+(int)x,87+(int)y};
+        pixels[i]=(cz_map_pixel_t){160+(int)x,CZ_MAP_CY+(int)y};
     }
     return true;
 }

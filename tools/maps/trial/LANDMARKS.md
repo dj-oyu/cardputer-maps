@@ -35,7 +35,7 @@ packer always uses the original B3D2 simplification rules.
 
 compare*.png and metrics.json use an approximate painter rasterizer. Evaluate
 at 15 + 45k degrees between the eight outline sampling bearings. Report both
-whole-building and 320 by 106 viewport intersection over union. Centre the
+whole-building and 320 by 158 viewport intersection over union. Centre the
 view using the original height and XY bounds. A wide base can belong to the
 same GML object as a tower. No background, labels or textures are drawn.
 

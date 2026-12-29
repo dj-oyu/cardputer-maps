@@ -73,6 +73,9 @@ def page_bounds(payload, bounds):
     w, s, e, n = bounds
     idx = tiles.ENTRY.iter_unpack((payload/"map.idx").read_bytes())
     side = tiles.BOUNDS.iter_unpack((payload/"bounds.bin").read_bytes())
+    # Match select_tiles: 320x158 pixels, plus eight pixels of overscan.
+    # The two closer zooms share LOD 0 and fit inside its 1 m/px bound.
+    radius_px = math.ceil(math.hypot(160 + 8, 79 + 8))
     bins = [collections.defaultdict(set) for _ in range(4)]
     for row, (x, y, pad) in zip(idx, side):
         east, north, layer, lod, leaf = row[:5]
@@ -86,7 +89,7 @@ def page_bounds(payload, bounds):
             x, y = axis(0), axis(1)
             pad = 2
         for z in (range(4) if layer == 2 else (lod,)):
-            d = pad + (180 + (64 if layer == 2 else 0))*(1 << z)
+            d = pad + (radius_px + (64 if layer == 2 else 0))*(1 << z)
             for a in range(max(w, x-d)//256, min(e, x+span+d)//256+1):
                 for b in range(max(s, y-d)//256, min(n, y+span+d)//256+1):
                     bins[z][a,b].update(pages)

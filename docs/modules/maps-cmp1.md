@@ -40,7 +40,9 @@ the extract has no matching records. Current limits are 2048 places,
 8192 graph vertices, 65535 arcs and 65535 chunks per pack. Split dense
 areas into smaller packs. Input extraction is the caller's responsibility.
 
-The two near zooms share original quantized B3D2 meshes and the two far
+The 0.25 and 0.5 m/px views reuse the 1 m/px data. The converter budgets
+for a 320 × 158 viewport, including rotation and an eight-pixel margin.
+The 1 and 2 m/px levels share original quantized B3D2 meshes and the two far
 zooms share footprint proxies. Identical records share storage. The PC
 counts a conservative upper bound on 4 KiB pages needed at each zoom,
 using the display diagonal and grouping possible centres into 256 m cells.

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
-WIDTH, HEIGHT = 320, 106
+WIDTH, HEIGHT = 320, 158
 # Hold out headings between the cardinal and diagonal feature tests.
 ANGLES = tuple(range(15, 360, 45))
 PAPER, INK, SLATE = "#f4f7f9", "#102f42", "#426176"
@@ -153,7 +153,7 @@ def _percent(v):
 
 
 def render_report(rows, output_path, mpp=2):
-    """Save PNG and return per-site metrics, including the 320x106 crop.
+    """Save PNG and return per-site metrics, including the 320x158 crop.
 
     Rows are (name, reference_xyz, reference_faces, simplified_xyz,
     simplified_faces). Faces are zero-based index triples. IoU aggregates

@@ -4,7 +4,9 @@
 #include "map_gl.h"
 #include <cz/gl.h>
 
-enum { WIDTH = 320, HEIGHT = 106, TOP = 34 };
+enum { WIDTH = 320, HEIGHT = CZ_MAP_HEIGHT, TOP = CZ_MAP_TOP };
+/* The literal in terrain_vs must round to exactly 2.f / HEIGHT. */
+_Static_assert(HEIGHT == 158, "update the terrain shader projection");
 static cz_gl_ctx_t *ctx;
 static bool drawing;
 static unsigned roads, terrain;
@@ -62,7 +64,7 @@ static bool map_program(void)
         "vec2 r=vec2(p.x*camera.x-p.y*camera.y,p.x*camera.y+p.y*camera.x);"
         "vec2 h=trunc(pos.zz*vec2(.1666667,.5));"
         "vec2 d=trunc((trunc(r)+h-offset.zw)*camera.z);"
-        "gl_Position=vec4(d*vec2(.00625,.01886792453),0.,1.);rgb=color;}";
+        "gl_Position=vec4(d*vec2(.00625,.01265822785),0.,1.);rgb=color;}";
     roads = link_program(road_vs);
     if (!roads) return false;
     terrain = link_program(terrain_vs);
@@ -136,7 +138,7 @@ bool map_gl_terrain(const cz_map_view_t *view, int top)
 {
     if (!begin_layer()) return false;
     glUseProgram(terrain);
-    glUniform3f(camera_loc, view->cosine / 16384.f, view->sine / 16384.f, 1.f / (8 * view->mpp));
+    glUniform3f(camera_loc, view->cosine / 16384.f, view->sine / 16384.f, 1.f / (2 * cz_map_mpp4(view->mpp)));
     center_x = 8 * view->center.east;
     center_y = 8 * view->center.north;
     /* A landmark inspection can centre the view at half the model height. */

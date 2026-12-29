@@ -7,5 +7,5 @@ void cz_map_region_reset(void);
 void cz_map_region_close(void);
 bool cz_map_region_active(void);
 bool cz_map_sapporo(void);
-void cz_map_region_draw(const cz_map_nav_t *nav, bool gps, bool browse);
+void cz_map_region_draw(const cz_map_nav_t *nav, bool gps, bool browse, bool hud);
 void cz_map_region_key(int key, int backend);

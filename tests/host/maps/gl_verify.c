@@ -1,6 +1,7 @@
 /* A strict recorder for the public GL calls. No simulated rasterizer. */
 #include <assert.h>
 #include <string.h>
+#include <stdlib.h>
 #include <cz/gl.h>
 #include "map_gl.h"
 
@@ -16,7 +17,7 @@ unsigned color;
 
 cz_gl_ctx_t *cz_gl_create_layer(int w, int h)
 {
-    assert(!open && w == 320 && h == 106);
+    assert(!open && w == 320 && h == 158);
     if (fail_create) return NULL;
     open = true;
     creates++;
@@ -41,6 +42,14 @@ void glShaderSource(unsigned id, int n, const char *const *src, const int *lengt
 {
     assert(n == 1 && !length && strstr(*src, "void main()"));
     assert(strstr(*src, id == 1 ? "gl_Position" : "gl_FragColor"));
+    if (id == 1 && strstr(*src,"attribute vec3 pos")) {
+        /* The projected GL fast path compares the binary32 constants. */
+        const char *scale = strstr(*src, "d*vec2(");
+        assert(scale);
+        char *end;
+        assert(strtof(scale + 7, &end) == 2.f/320 && *end == ',');
+        assert(strtof(end + 1, NULL) == 2.f/158);
+    }
 }
 void glCompileShader(unsigned id) { assert(id == 1 || id == 2); }
 void glGetShaderiv(unsigned id, int pname, int *out)
@@ -85,7 +94,7 @@ void glUniformMatrix4fv(int loc, int count, int transpose, const float *v)
 {
     assert(active && current_program == 3 && loc == 7 && count == 1 && !transpose);
     const float projection[16] = {
-        [0] = 1.f/160, [5] = -1.f/53, [10] = -1, [12] = -1, [13] = 87.f/53, [15] = 1
+        [0] = 1.f/160, [5] = -1.f/79, [10] = -1, [12] = -1, [13] = 91.f/79, [15] = 1
     };
     for (int i = 0; i < 16; ++i) assert(v[i] == projection[i]);
     projected = true;
@@ -111,7 +120,7 @@ void glVertexAttrib4Nub(unsigned i, u8 r, u8 g, u8 b, u8 a)
 }
 bool cz_gl_present_layer(cz_gl_ctx_t *ctx, int x, int y)
 {
-    assert(ctx == &token && frame && x == 0 && y == 34);
+    assert(ctx == &token && frame && x == 0 && y == 12);
     frame = false;
     presents++;
     return !fail_present;

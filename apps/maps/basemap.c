@@ -17,8 +17,8 @@ static void block(int e, int n, int w, int h, cz_color_t color)
  * when zooming in, adding individual building footprints at close range. */
 static void lots(view_t v)
 {
-    cz_map_point_t d = cz_map_extent(160,53);
-    cz_gfx_fill_rect(0, 0, 320, 170, CZ_WHITE);
+    cz_map_point_t d = cz_map_extent(160,CZ_MAP_HALF_H);
+    cz_gfx_fill_rect(0, CZ_MAP_TOP, 320, CZ_MAP_HEIGHT, CZ_WHITE);
     for (int e = -3200; e < 3200; e += 160) {
         if (e+160 < v.center.east-d.east || e > v.center.east+d.east) continue;
         for (int n = -2040; n < 2040; n += 120) {
@@ -48,10 +48,10 @@ static void parks(view_t v)
         int e = areas[i].e, n = areas[i].n, w = areas[i].w, h = areas[i].h;
         block(e, n, w, h, CZ_RGB(183,223,162));
         cz_map_pixel_t a = cz_map_pixel(e,n), b = cz_map_pixel(e+w,n+h);
-        cz_gfx_line_w(a.x,a.y,b.x,b.y,1+4/v.mpp,CZ_RGB(241,243,208));
+        cz_gfx_line_w(a.x,a.y,b.x,b.y,1+16/cz_map_mpp4(v.mpp),CZ_RGB(241,243,208));
         for (int j = 25; j < w - 12; j += 37) {
             cz_map_pixel_t t = cz_map_pixel(e+j,n+h-20-j%19);
-            cz_gfx_circle(t.x,t.y,1+10/v.mpp,CZ_RGB(139,200,139),true);
+            cz_gfx_circle(t.x,t.y,1+40/cz_map_mpp4(v.mpp),CZ_RGB(139,200,139),true);
         }
     }
 }
@@ -77,7 +77,7 @@ static void road(int e0, int n0, int e1, int n1, int w, cz_color_t c)
     int x = a.x, y = a.y, x2 = b.x, y2 = b.y;
     int left = CZ_MIN(x, x2), top = CZ_MIN(y, y2);
     int right = CZ_MAX(x, x2), bottom = CZ_MAX(y, y2);
-    if (right < -w || left >= 320 + w || bottom < -w || top >= 170 + w) return;
+    if (right < -w || left >= 320 + w || bottom < CZ_MAP_TOP - w || top >= CZ_MAP_BOTTOM + w) return;
     if (y == y2) cz_gfx_fill_rect(left, y - (w-1)/2, right-left+1, w, c);
     else if (x == x2) cz_gfx_fill_rect(x - (w-1)/2, top, w, bottom-top+1, c);
     else cz_gfx_line_w(x, y, x2, y2, w, c);
@@ -91,7 +91,7 @@ static void avenues(view_t v)
         {0,-2040,0,0}, {0,180,0,2040}, {220,0,220,-300}, {-3200,180,-300,180},
         {600,-300,1460,560}, {-500,-300,-1110,310}
     };
-    int width = 3 + 12 / v.mpp;
+    int width = 3 + 48 / cz_map_mpp4(v.mpp);
     for (int pass = 0; pass < 2; ++pass) {
         int w = width + (pass ? 0 : 2);
         for (unsigned i = 0; i < CZ_ARRAY_SIZE(roads); ++i) {
@@ -137,8 +137,9 @@ static void landmarks(view_t v)
         int w = cz_gfx_text_width(places[i].name, &cz_font_6x8);
         cz_map_pixel_t q = cz_map_pixel(places[i].e,places[i].n);
         int x = q.x-(w+10)/2, y = q.y;
-        if (x < 2 || x+w+12 > 320 || y < 40 || y > 133) continue;
-        if ((x < 68 && y >= 113) || (x+w+12 >= 292 && y < 66)) continue;
+        if (x < 2 || x+w+12 > 320 || y < CZ_MAP_TOP+6 || y > CZ_MAP_BOTTOM-7) continue;
+        if (y >= CZ_MAP_BOTTOM-15 || (x < 116 && y >= CZ_MAP_BOTTOM-28) ||
+            (x+w+12 >= 240 && y < CZ_MAP_TOP+34) || (x < 145 && y < CZ_MAP_TOP+24)) continue;
         if (crosses_route(x+4+w/2, y, w/2+10)) continue;
         cz_gfx_round_rect(x-2, y-5, w+13, 11, 4, CZ_WHITE, true);
         cz_gfx_circle(x+3, y, 3, CZ_RGB(31,129,109), true);

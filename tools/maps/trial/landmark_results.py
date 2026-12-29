@@ -10,9 +10,9 @@ NAMES = ("Tokyo Station", "Tokyo Tower", "Tokyo Skytree", "Tokyo Metro Gov.", "S
 
 def read_frame(path):
     raw = path.read_bytes()
-    if len(raw) != 2*320*106:
+    if len(raw) not in (2*320*106, 2*320*158):
         raise ValueError(path)
-    img = Image.frombytes("RGB", (320, 106), raw, "raw", "BGR;16")
+    img = Image.frombytes("RGB", (320, len(raw)//640), raw, "raw", "BGR;16")
     if not img.getbbox():
         raise ValueError("blank capture")
     return img
@@ -34,19 +34,22 @@ def summarize(root, logs, headings, prefix):
             times.setdefault((site, m, version), []).append(duration/headings)
     result = {}
     for m in (2, 4):
-        sheet = Image.new("RGB", (1030, 704), "#142638")
+        height = read_frame(root/f"{prefix}0_{m}_0.raw").height
+        sheet = Image.new("RGB", (1030, 84 + len(NAMES)*(height+18)), "#142638")
         draw = ImageDraw.Draw(sheet)
         def title(x, y, text, size=16):
             draw.text((x, y), text, font=ImageFont.load_default(size), fill="#e0f5ff")
-        title(14, 12, f"Cardputer Zero    /    {'V3D classic' if prefix=='v' else 'Maps GL'}     {m} m per pixel    /    15 deg    /    320 x 106 RGB565", 21)
+        title(14, 12, f"Cardputer Zero    /    {'V3D classic' if prefix=='v' else 'Maps GL'}     {m} m per pixel    /    15 deg    /    320 x {height} RGB565", 21)
         for j, text in enumerate(("Original", "Simplified", "Absolute RGB difference x 3")):
             title(14+338*j, 46, text)
         for site, name in enumerate(NAMES):
             left, right = [read_frame(root/f"{prefix}{site}_{m}_{v}.raw") for v in range(2)]
+            if left.height != height or right.height != height:
+                raise ValueError("mixed map viewport sizes")
             diff = Image.new("RGB", left.size)
             diff.putdata([tuple(min(255,3*abs(x-y)) for x,y in zip(a,b))
                           for a,b in zip(left.getdata(),right.getdata())])
-            y = 74 + 124*site
+            y = 74 + (height+18)*site
             for j, img in enumerate((left, right, diff)):
                 sheet.paste(img, (14+j*338, y+15))
             title(14,y-2,name,14)

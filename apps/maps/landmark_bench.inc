@@ -46,7 +46,7 @@ static const u8 *project_mesh(const u8 *b,int a,int m,int top) {
     for (int i=0;i<n;i++,b+=6) {
         int x=(i16)word(b),y=(i16)word(b+2),h=(i16)word(b+4);
         xy[i]=(cz_map_pixel_t){160+((x*c-y*s)/16384+h/6-top/12)/(8*m),
-                              87-((x*s+y*c)/16384+h/2-top/4)/(8*m)};
+                              CZ_MAP_CY-((x*s+y*c)/16384+h/2-top/4)/(8*m)};
     }
     return b;
 }
@@ -58,8 +58,8 @@ static int visible_faces(const u8 *b, int t)
     for (int i=0;i<t;i++,b+=8) {
         cz_map_pixel_t p[]={xy[word(b)],xy[word(b+2)],xy[word(b+4)]};
         if ((p[1].x-p[0].x)*(p[2].y-p[0].y)==(p[2].x-p[0].x)*(p[1].y-p[0].y)
-            || (p[0].y<34 && p[1].y<34 && p[2].y<34)
-            || (p[0].y>=140 && p[1].y>=140 && p[2].y>=140)
+            || (p[0].y<CZ_MAP_TOP && p[1].y<CZ_MAP_TOP && p[2].y<CZ_MAP_TOP)
+            || (p[0].y>=CZ_MAP_BOTTOM && p[1].y>=CZ_MAP_BOTTOM && p[2].y>=CZ_MAP_BOTTOM)
             || (p[0].x<0 && p[1].x<0 && p[2].x<0)
             || (p[0].x>=320 && p[1].x>=320 && p[2].x>=320)) continue;
         submitted++;
@@ -70,8 +70,20 @@ static int visible_faces(const u8 *b, int t)
 static bool draw(const u8 *b,int a,int m,int top)
 {
     int t=word(b+26);
+#if defined(LM_ELF) && !defined(LM_EXTENDED)
+    const u8 *f=project_mesh(b,a,m,top);
+    cz_gl_begin_frame(ctx);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glBegin(GL_TRIANGLES);
+    for (int i=0;i<t;++i,f+=8) {
+        cz_map_pixel_t p[]={xy[word(f)],xy[word(f+2)],xy[word(f+4)]};
+        int v=f[6];
+        map_triangle(p,v*3/4,20+v*4/5,36+v*5/6);
+    }
+#else
     cz_map_view_t view={.mpp=m,.cosine=sine[(a+2)%8],.sine=sine[a]};
     if (!map_gl_terrain(&view,top) || !map_mesh(b+28,b+28+6*word(b+24),t,0,0)) return false;
+#endif
     return map_gl_flush();
 }
 
@@ -106,7 +118,7 @@ static int trial(bool capture) {
             for (int a=0;a<HEADINGS;a++) {
 #ifdef LM_PROFILE
                 submit_us = blit_us = 0;
-                if (run == -1) cz_gfx_fill_rect(0,34,320,106,0x1234);
+                if (run == -1) cz_gfx_fill_rect(0,CZ_MAP_TOP,320,CZ_MAP_HEIGHT,0x1234);
 #endif
                 u64 start=cz_time_us();
                 bool ok=draw(buf[i],a,m,top);
@@ -119,8 +131,8 @@ static int trial(bool capture) {
                               site,m,i,run,submit_us,blit_us);
                 if (run == -1) {
                     const u16 *src = cz_gl_output(ctx);
-                    cz_gfx_read(0,34,320,106,check);
-                    for (unsigned k=0;k<320*106;k++)
+                    cz_gfx_read(0,CZ_MAP_TOP,320,CZ_MAP_HEIGHT,check);
+                    for (unsigned k=0;k<320*CZ_MAP_HEIGHT;k++)
                         if (check[k] != (src[k] ? src[k] : 0x1234)) return 6;
                 }
 #endif
@@ -137,7 +149,7 @@ static int trial(bool capture) {
                 tris+=n;
                 if (capture && run==-1 && a==0) {
                     snprintf(path,sizeof path,LM_ROOT LM_FRAME "%d_%d_%d.raw",site,m,i);
-                    if (cz_write_file(path,cz_gl_output(ctx),320*106*2)) return 5;
+                    if (cz_write_file(path,cz_gl_output(ctx),320*CZ_MAP_HEIGHT*2)) return 5;
                 }
                 cz_yield();
             }

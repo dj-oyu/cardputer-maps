@@ -278,7 +278,7 @@ int main(int argc, char **argv)
     cores=12;
     if (argc==1) check_projection(NULL);
     for (int i=1; i<argc; ++i) check_projection(argv[i]);
-    float boundary[]={-168,0, 168,0, 0,-61, 0,61, 0,100};
+    float boundary[]={-168,0, 168,0, 0,-87, 0,87, 0,100};
     cz_map_camera((cz_map_point_t){0,0},1,0);
     cz_map_pixel_t pixels[5];
     remaining=5;

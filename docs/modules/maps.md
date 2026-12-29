@@ -28,7 +28,13 @@ reports. Satellite count and HDOP need fresh GGA reports.
 
 Roads start on GL and 3 toggles the building overlay. The CPU draws the
 base map. On hardware, the road and PLATEAU GPU layers use OpenGL.
-The road shader applies a top-down 320 × 106 orthographic matrix to
+The app fills LCD rows 12–169. The centre is (160, 91) and the OS bar
+owns the locality and scale. View scale codes 1, 2, 4, 8 retain their
+whole metres per pixel. Codes -1 and -2 select 0.5 and 0.25 m/px.
+Use `cz_map_mpp4` for arithmetic in quarter metres. Both extra levels
+use LOD 0, with no change to the on-card format. CMP1 coordinates are
+in eighths of a metre, so the shader divides by twice this scale.
+The road shader applies a top-down 320 × 158 orthographic matrix to
 screen-space quads. Each quad has four floating-point positions and six
 indices. The building shader reads the original B3D2 position triples
 as unnormalized GL_SHORT values at a six-byte stride. Maps sets the
@@ -264,7 +270,7 @@ The modes below replace the last argument.
 |Mode|Measurement|
 |---|---|
 |stages|Map, navigation overlay and LCD with stage timers|
-|city|Only the 320 × 106 city and its LCD rectangle|
+|city|Only the 320 × 158 city and its LCD rectangle|
 |plain|App draw and LCD totals without internal timing|
 |sample|Stage timers plus V3D performance counter sampling|
 |still|Repeat one unchanged view with buildings to check LCD suppression|
