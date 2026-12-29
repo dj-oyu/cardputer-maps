@@ -176,40 +176,44 @@ def geometry(sources, chunks, *, project=proj, extent=EXTENT, origin=(OX, OY), k
             omitted["incomplete"] += 1
             continue
         p = [pts[r] for r in refs]
-        uid, fill = ref+(1<<62), style <= 3
-        if fill and (p[0]!=p[-1] or len(p)>300):
-            omitted["open_or_large"] += 1
-            continue
-        bridge = int(t.get("bridge","no")!="no")
-        level = t.get("layer", str(bridge))
-        layer = int(level) if level.removeprefix("-").isdigit() and len(level)<=4 else 0
-        if not -128 <= layer <= 127:
-            layer = 0
-        for lod in range(4):
-            if lod==3 and style==5 and not keep_minor:
-                continue
-            if fill:
-                threshold = (0, 20, 160, 1600)[lod] if style==3 else (0,4,12,50)[lod]
-                if abs(double_area(p)) < threshold*128:
-                    continue
-                simple = osm.simplify(p, 2<<lod)
-                parts = ears(simple[:-1]) or ears(p[:-1])
-                if not parts:
-                    omitted["bad_polygon"] += 1
-                    continue
-            else:
-                simple = osm.simplify(p, 2<<lod)
-                parts = zip(simple, simple[1:])
-            for (x,y), seq in split(parts, fill, extent, origin).items():
-                for j,start in enumerate(range(0,len(seq),40 if fill else 1)):
-                    ss = seq[start:start+40] if fill else [seq[start]]
-                    vs = list(dict.fromkeys(v for tri in ss for v in tri)) if fill else ss[0]
-                    idx = bytes(vs.index(v) for tri in ss for v in tri) if fill else b''
-                    rec = pack('QHBbBBBB',uid,j,style,layer,2 if fill else 1,
-                               bridge,len(vs),len(idx)//3)
-                    rec += b''.join(pack('HH',*v) for v in vs)+idx
-                    chunks[key(x,y,1,lod)].append(pad(rec,4))
+        encode_way(ref, style, t, p, chunks, extent, origin, keep_minor, omitted)
     print("OSM nodes, ways, omissions",len(pts),len(ways),dict(omitted))
+
+def encode_way(ref, style, t, p, chunks, extent, origin, keep_minor, omitted):
+    uid, fill = ref+(1<<62), style <= 3
+    if fill and (p[0]!=p[-1] or len(p)>300):
+        omitted["open_or_large"] += 1
+        return
+    bridge = int(t.get("bridge","no")!="no")
+    level = t.get("layer", str(bridge))
+    layer = int(level) if level.removeprefix("-").isdigit() and len(level)<=4 else 0
+    if not -128 <= layer <= 127:
+        layer = 0
+    for lod in range(4):
+        if lod==3 and style==5 and not keep_minor:
+            continue
+        if fill:
+            threshold = (0, 20, 160, 1600)[lod] if style==3 else (0,4,12,50)[lod]
+            if abs(double_area(p)) < threshold*128:
+                continue
+            simple = osm.simplify(p, 2<<lod)
+            parts = ears(simple[:-1]) or ears(p[:-1])
+            if not parts:
+                omitted["bad_polygon"] += 1
+                continue
+        else:
+            simple = osm.simplify(p, 2<<lod)
+            parts = zip(simple, simple[1:])
+        for (x,y), seq in split(parts, fill, extent, origin).items():
+            for j,start in enumerate(range(0,len(seq),40 if fill else 1)):
+                ss = seq[start:start+40] if fill else [seq[start]]
+                vs = list(dict.fromkeys(v for tri in ss for v in tri)) if fill else ss[0]
+                idx = bytes(vs.index(v) for tri in ss for v in tri) if fill else b''
+                rec = pack('QHBbBBBB',uid,j,style,layer,2 if fill else 1,
+                           bridge,len(vs),len(idx)//3)
+                rec += b''.join(pack('HH',*v) for v in vs)+idx
+                chunks[key(x,y,1,lod)].append(pad(rec,4))
+
 
 def hull(points):
     def half(seq):

@@ -112,7 +112,7 @@ def _citygml(path):
         yield from _models(stream, path)
 
 
-def _models(stream, path):
+def _models(stream, path, rejected=None):
     # PLATEAU CityGML LOD1 solids use geographic latitude,longitude,height.
     # Never silently treat a projected city file as geographic coordinates.
     for event, el in ET.iterparse(stream, events=('start', 'end')):
@@ -125,26 +125,37 @@ def _models(stream, path):
             el.clear()
         if not el.tag.endswith('}Building'):
             continue
-        uid = el.get('{http://www.opengis.net/gml}id')
-        if not uid:
-            raise ValueError(f'building without gml:id in {path}')
-        triangles = []
-        for solid in el.iterfind('.//{*}lod1Solid'):
-            for polygon in solid.iterfind('.//{*}Polygon'):
-                if polygon.find('{*}interior') is not None:
-                    raise ValueError(f'{uid}: inner rings require triangulated B3DM')
-                coords = polygon.find('./{*}exterior/{*}LinearRing/{*}posList')
-                if coords is None or not coords.text or coords.get('srsDimension', '3') != '3':
-                    raise ValueError(f'{uid}: expected exterior XYZ posList')
-                values = list(map(float, coords.text.split()))
-                if len(values) % 3 or not all(map(math.isfinite, values)):
-                    raise ValueError(f'{uid}: invalid XYZ list')
-                points = [(lon, lat, z) for lat, lon, z in zip(*[iter(values)]*3)]
-                triangles.extend(_triangles(points))
-        if not triangles:
-            raise ValueError(f'{uid}: no inline LOD1 solid in {path}')
-        yield uid, triangles
+        try:
+            model = _building(el, path)
+        except ValueError as exc:
+            if rejected is None:
+                raise
+            rejected(exc)
+        else:
+            yield model
         el.clear()
+
+
+def _building(el, path):
+    uid = el.get('{http://www.opengis.net/gml}id')
+    if not uid:
+        raise ValueError(f'building without gml:id in {path}')
+    triangles = []
+    for solid in el.iterfind('.//{*}lod1Solid'):
+        for polygon in solid.iterfind('.//{*}Polygon'):
+            if polygon.find('{*}interior') is not None:
+                raise ValueError(f'{uid}: inner rings require triangulated B3DM')
+            coords = polygon.find('./{*}exterior/{*}LinearRing/{*}posList')
+            if coords is None or not coords.text or coords.get('srsDimension', '3') != '3':
+                raise ValueError(f'{uid}: expected exterior XYZ posList')
+            values = list(map(float, coords.text.split()))
+            if len(values) % 3 or not all(map(math.isfinite, values)):
+                raise ValueError(f'{uid}: invalid XYZ list')
+            points = [(lon, lat, z) for lat, lon, z in zip(*[iter(values)]*3)]
+            triangles.extend(_triangles(points))
+    if not triangles:
+        raise ValueError(f'{uid}: no inline LOD1 solid in {path}')
+    return uid, triangles
 
 
 def _record(uid, triangles, project, bounds):

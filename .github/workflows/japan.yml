@@ -1,0 +1,67 @@
+name: Japan map conversion
+on:
+  workflow_dispatch:
+    inputs:
+      batch:
+        description: "all, a Geofabrik region, or hyphen-separated municipality codes"
+        default: all
+        required: true
+  push:
+    branches: [feat/japan-map-conversion]
+    paths: [.github/workflows/japan.yml]
+permissions:
+  contents: read
+concurrency:
+  group: japan-map-conversion
+  cancel-in-progress: false
+jobs:
+  plan:
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Run Japan conversion'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      batches: ${{ steps.plan.outputs.batches }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -B tools/maps/test_national.py
+      - id: plan
+        env:
+          BATCH: ${{ inputs.batch || 'all' }}
+        run: |
+          if [[ "$BATCH" == all ]]; then
+            batches=$(python3 -B tools/maps/national.py plan)
+          else
+            batches=$(python3 -c 'import os,json; print(json.dumps([os.environ["BATCH"]]))')
+          fi
+          echo "batches=$batches" >> "$GITHUB_OUTPUT"
+  convert:
+    needs: plan
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        batch: ${{ fromJSON(needs.plan.outputs.batches) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      BATCH: ${{ matrix.batch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install PBF reader on hosted runner
+        if: contains(fromJSON('["hokkaido","tohoku","kanto","chubu","kansai","chugoku","shikoku","kyushu"]'), matrix.batch)
+        run: python3 -m pip install --only-binary=:all: osmium==4.0.2
+      - name: Convert and validate
+        timeout-minutes: 315
+        run: python3 -uB tools/maps/national.py "$BATCH" --revision "$GITHUB_RUN_NUMBER"
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: japan-${{ matrix.batch }}-${{ github.run_attempt }}
+          path: build/national/
+          retention-days: 1
+          compression-level: 3
+          if-no-files-found: error
