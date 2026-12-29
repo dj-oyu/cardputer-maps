@@ -3,6 +3,10 @@
 
 /* One consumer per session. Poll on an existing map tick. A failed poll
  * leaves the caller's point unchanged, including for out-of-area fixes. */
+/* Configured extension output, not a voltage measurement. */
+enum { CAP_EXT_UNKNOWN, CAP_EXT_OFF, CAP_EXT_ON };
+int cap_ext_state(void);
+bool cap_ext_disable(void);
 bool cap_gnss_open(void);
 void cap_gnss_close(void);
 bool cap_gnss_poll(cz_map_point_t *point);

@@ -12,7 +12,10 @@ See [regional inputs](maps-plateau.md) for local building conversion. The region
 Press G in the local Tokyo or installed city view to enable or disable the
 Cap LoRa receiver. Reception uses the CardputerOS hardware UART and I/O
 expander. The standalone SDK and emulator do not supply a physical fix.
-Maps enables the accessory rail if needed and restores it on close.
+H shows the configured EXT 5V output and receiver status independently.
+G toggles the rail on key press, ignoring repeats. Explicit OFF can turn
+an already powered rail off. Automatic cleanup only disables power enabled
+by this session. The output state is not a voltage measurement.
 The radio transmitter is not used. The app keeps fixes in memory only.
 
 A receiver sending NMEA reports can wait for a fix indefinitely. Eight

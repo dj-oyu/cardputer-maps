@@ -27,8 +27,9 @@ status bar. The title shows the pack and metres per pixel. The UI is in English.
 * **A** in the local view selects an installed city pack. A change resets
   the view and pin. **PLAN** marks offline browsing of a local pack. **SIM** means the
   virtual receiver is active. The Tokyo simulation walks towards Kokyo Gaien.
-* **G** in a city pack or the Tokyo preview starts or stops the Cap LoRa
-  receiver. **GPS** identifies live reception. **NO FIX** means no current
+* **G** in a city pack or the Tokyo preview toggles the EXT 5V output. Open **H** to see the
+  current output setting and GPS state together. **G** also works there.
+  ON starts Cap LoRa reception, OFF ends it. N/A means no control is available. **GPS** identifies live reception. **NO FIX** means no current
   position yet, **FIX LOST** means a previously available position went
   stale and **OUTSIDE** means the fix lies beyond the map. **LOW ACCURACY**
   warns of poor satellite geometry. A connected receiver may need time

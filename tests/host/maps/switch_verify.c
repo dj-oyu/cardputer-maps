@@ -28,17 +28,33 @@ unsigned cap_gnss_read(cz_map_gnss_t *f, cz_map_point_t *p, const cz_map_grid_t 
     return cz_map_grid_project(g,f->lat_e7,f->lon_e7,p) ? CAP_INSIDE : CAP_OUTSIDE;
 }
 
+static void check_label(const char *expected)
+{
+    char label[32];
+    gps_label(label,sizeof label);
+    assert(!strcmp(label,expected));
+}
+
 int main(void)
 {
     (void)maps_main;
+    check_label("GPS OFF");
     receiving=true;
+    fix_state=CAP_NO_FIX;
+    check_label("GPS  NO FIX");
     reset_view();
     sample=(cz_map_gnss_t){.lat_e7=356812000,.lon_e7=1397640000,.valid=true};
     assert(read_fix() && current==0 && live_position());
+    nav.gnss.sats=9;
+    nav.gnss.speed_dkph=72;
+    check_label("GPS  9 SAT  7 km/h");
+    nav.gnss.hdop10=51;
+    check_label("GPS  LOW ACCURACY");
     nav.follow=false;
     sample.lat_e7=430686000;
     sample.lon_e7=1413509000;
     assert(read_fix() && current==0 && !live_position());
+    check_label("GPS  OUTSIDE");
     nav.follow=true;
     offline=true;
     read_fix();
@@ -48,6 +64,7 @@ int main(void)
     assert(nav.center.east==0 && nav.center.north==0);
     sample.valid=false;
     assert(read_fix() && !live_position());
+    check_label("GPS  FIX LOST");
     sample=(cz_map_gnss_t){.lat_e7=356780000,.lon_e7=1397620000,.valid=true};
     assert(read_fix() && current==0 && live_position());
     assert(nav.center.east==-181 && nav.center.north==-355);

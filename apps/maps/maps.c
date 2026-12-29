@@ -294,19 +294,26 @@ static void pin_pane(void)
     cz_map_pin_detail(pin_name,nav.pin,nav.position,origin);
 }
 
+static void gps_label(char *buf, size_t size)
+{
+    if (!receiving) snprintf(buf,size,"GPS OFF");
+    else if (!live_position())
+        snprintf(buf,size,"GPS  %s",fix_state==CAP_OUTSIDE ? "OUTSIDE" :
+                 fix_state==CAP_LOST ? "FIX LOST" : "NO FIX");
+    else if (nav.gnss.hdop10>50)
+        snprintf(buf,size,"GPS  LOW ACCURACY");
+    else
+        snprintf(buf,size,"GPS  %u SAT  %d km/h",nav.gnss.sats,(nav.gnss.speed_dkph+5)/10);
+}
+
 static void draw(unsigned rate, bool paused)
 {
     draw_map();
     if (!hud) return;
     char buf[60];
     bool live = live_position();
-    if (receiving && !live)
-        snprintf(buf,sizeof buf,"GPS  %s",fix_state==CAP_OUTSIDE ? "OUTSIDE" :
-                 fix_state==CAP_LOST ? "FIX LOST" : "NO FIX");
-    else if (receiving && nav.gnss.hdop10>50)
-        snprintf(buf,sizeof buf,"GPS  LOW ACCURACY");
-    else if (receiving)
-        snprintf(buf,sizeof buf,"GPS  %u SAT  %d km/h",nav.gnss.sats,(nav.gnss.speed_dkph+5)/10);
+    if (receiving)
+        gps_label(buf,sizeof buf);
     else if (browsing())
         snprintf(buf,sizeof buf,"PLAN");
     else if (!live || nav.muted)
@@ -409,12 +416,27 @@ void map_profile_draw(bool boxes, unsigned k)
 void map_profile_reset(void) { cz_map_reset(&nav); }
 #endif
 
+static const char *power_label(void)
+{
+    if (!cz_map_tokyo() && !browsing()) return "G  Sim signal";
+    switch (cap_ext_state()) {
+    case CAP_EXT_ON:  return "G  5V Ext ON";
+    case CAP_EXT_OFF: return "G  5V Ext OFF";
+    default:          return "G  5V Ext N/A";
+    }
+}
+
 static void help(void)
 {
+    char gps[32], power[64];
+    gps_label(gps,sizeof gps);
+    snprintf(power,sizeof power,"%-18s%s",power_label(),
+             cz_map_tokyo() || browsing() ? gps : "");
     if (cz_map_region_active()) {
         const char *rows[] = {
             "Arrows  Pan       I/O    Zoom",
             "M       Choose region",
+            power,
             "Tab HUD           Enter / Esc  Return",
             cz_map_sapporo() ? "S Find    B Bookmarks    A Set start" : "S Open Sapporo",
             cz_map_sapporo() ? "W Pin     D Walk     L Steps" : "",
@@ -439,8 +461,8 @@ static void help(void)
         "A       Packs      M      Regions",
         sim ? "Space   Play/pause  T Speed  N Step" :
         plan ? "R       Start at map centre" : "Enter   Return to GPS position",
-        sim ? "R Reset    P Simulate walk    G GPS" :
-        plan ? "G       Use GPS" : "G       Stop GPS",
+        sim ? "R Reset    P Simulate walk" : "",
+        power,
     };
     cz_gfx_fill_rect(0,CZ_UI_APP_Y,320,CZ_UI_APP_H,INK);
     cz_gfx_text(8,14,"MAP CONTROLS",BODY,MINT,INK);
@@ -514,6 +536,33 @@ wait_for_input:
         if (type == CZ_UI_EV_TICK && timer) step(rate == 1 ? 1 : rate/4);
         if (!cz_ui_key_down(&ev)) continue;
         int key = ev.key.code;
+        if (key==CZ_KEY_G && (cz_map_tokyo() || browsing())) {
+            if (ev.key.action!=CZ_KEY_PRESSED) goto wait_for_input;
+            int state=cap_ext_state();
+            if (state==CAP_EXT_UNKNOWN) {
+                cz_ui_toast("5V Ext unavailable",1200);
+                continue;
+            }
+            if (receiving) {
+                stop_receiver();
+                if (cap_power_error()) continue;
+            } else if (state==CAP_EXT_ON) {
+                if (!cap_ext_disable()) {
+                    cz_ui_toast("5V Ext busy or write failed",1400);
+                    continue;
+                }
+            } else if (cap_gnss_open()) {
+                receiving=true;
+                fix_state=CAP_NO_FIX;
+                reset_view();
+            } else {
+                cz_ui_toast("5V Ext busy or write failed",1400);
+                continue;
+            }
+            paused=true;
+            if (!guide) cz_ui_toast(power_label(),900);
+            continue;
+        }
         if (guide) {
             if (key == CZ_KEY_H || key == CZ_KEY_ESC) guide = false;
             continue;
@@ -533,16 +582,6 @@ wait_for_input:
                     if (receiving) read_fix();
                 } else cz_ui_toast("Map unreadable",1500);
             }
-            continue;
-        }
-        if (key==CZ_KEY_G && (cz_map_tokyo() || browsing())) {
-            if (receiving) stop_receiver();
-            else if (cap_gnss_open()) {
-                receiving=true;
-                fix_state=CAP_NO_FIX;
-                reset_view();
-            } else cz_ui_toast("GNSS unavailable",1200);
-            paused=true;
             continue;
         }
         if (!cz_map_region_active() && nav.mpp>8 && outside_pack() &&

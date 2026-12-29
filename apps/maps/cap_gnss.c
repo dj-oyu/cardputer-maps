@@ -105,6 +105,30 @@ static void drain(void)
     if (full && (rmc || gga)) resume_ms = cz_time_ms();
 }
 
+int cap_ext_state(void)
+{
+#ifdef MAP_CAP_IO
+    cz_ioe_state_t st;
+    const unsigned bit = 1u << CZ_IOE_EXT_5V_OUT;
+    if (cz_platform()==CZ_PLATFORM_HW && !cz_ioe_get_state(&st) && st.hw && (st.dir & bit))
+        return st.out & bit ? CAP_EXT_ON : CAP_EXT_OFF;
+#endif
+    return CAP_EXT_UNKNOWN;
+}
+
+/* An explicit OFF command can disable a previously enabled rail. Never
+ * interfere with another active receiver session (e.g. capstat test). */
+bool cap_ext_disable(void)
+{
+#ifdef MAP_CAP_IO
+    if (owned || cap_ext_state()!=CAP_EXT_ON) return false;
+    restore_error = cz_ioe_gpio_write(CZ_IOE_EXT_5V_OUT,false)!=0;
+    return !restore_error;
+#else
+    return false;
+#endif
+}
+
 bool cap_gnss_open(void)
 {
 #ifndef MAP_CAP_IO
@@ -113,13 +137,12 @@ bool cap_gnss_open(void)
 #else
     if (owned || cz_platform() != CZ_PLATFORM_HW) return false;
     owned = true;
-    cz_ioe_state_t st;
-    const unsigned bit = 1u << CZ_IOE_EXT_5V_OUT;
-    if (cz_ioe_get_state(&st) || !st.hw || !(st.dir & bit)) {
+    int state=cap_ext_state();
+    if (state==CAP_EXT_UNKNOWN) {
         owned = false;
         return false;
     }
-    powered_here = !(st.out & bit);
+    powered_here = state==CAP_EXT_OFF;
     if (powered_here && cz_ioe_gpio_write(CZ_IOE_EXT_5V_OUT, true)) {
         powered_here = false;
         owned = false;

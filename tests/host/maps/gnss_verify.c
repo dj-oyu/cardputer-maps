@@ -46,7 +46,9 @@ int main(void)
     cz_map_point_t pos = {1,2};
     cz_map_gnss_t fix;
     assert(cap_gnss_read(&fix, &pos, &cap_station_grid) == CAP_OFF);
+    assert(cap_ext_state()==CAP_EXT_OFF);
     assert(cap_gnss_open() && rail && !cap_gnss_open());
+    assert(cap_ext_state()==CAP_EXT_ON && !cap_ext_disable());
     ms = 8000;
     assert(cap_gnss_read(&fix, &pos, &cap_station_grid) == CAP_NO_DEVICE);
     assert(!cap_has_fix() && !fix.valid && pos.east == 1 && pos.north == 2);
@@ -92,6 +94,9 @@ int main(void)
     fail = true;
     cap_gnss_close();
     assert(cap_power_error() && writes == 5);
+    assert(cap_ext_state()==CAP_EXT_ON && !cap_ext_disable());
+    fail=false;
+    assert(cap_ext_disable() && cap_ext_state()==CAP_EXT_OFF);
     assert(cz_map_grid_project(&cap_station_grid,356842000,1397887000,&pos));
     assert(pos.east == 2236 && pos.north == 332);
     assert(cz_map_grid_project(&cap_station_grid,356780000,1397620000,&pos));

@@ -32,7 +32,7 @@ and host tests. No OS binary or firmware is included.
 Prepare [CMP1 city packs](docs/modules/maps-cmp1.md) on a PC and install
 them under /maps/packs/ on the card. Close Maps before installing,
 updating or removing packs. Reopen Maps to rescan. Use **A** to select
-a pack and **G** to switch between Cap LoRa GNSS and simulation.
+a pack. **G** toggles EXT 5V and Cap LoRa GNSS. **H** shows both states.
 Search and walking directions are available in packs with places and a walking graph.
 Directions from your position require a fix inside the map.
 Use an OS that isolates GPIO15 receiver traffic from the shell.
