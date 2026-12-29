@@ -40,7 +40,9 @@ Use an OS that isolates GPIO15 receiver traffic from the shell.
 
 Roads and buildings use GL by default. **3** toggles buildings.
 The local map fills 320 × 158 pixels below the OS title and scale.
-**I/O** zoom from 0.25 to 8 m/px. **Q/E** rotate by 15°, **0** resets
+**I/O** zoom from 0.25 to 2,000 m/px, using the offline atlas above 8 m/px.
+Select a search result with **S** and **Enter** to see its name and distance on the right.
+**W** clears the pin. **Q/E** rotate by 15°, **0** resets
 north up and **U** toggles course up. **Tab** toggles the HUD.
 Press **H** for controls and **H** or **Esc** to close them.
 Vector search defaults to NEON. **V** selects the backend.

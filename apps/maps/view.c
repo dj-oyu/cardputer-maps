@@ -13,9 +13,9 @@ void cz_map_camera(cz_map_point_t center, int mpp, int course)
 cz_map_point_t cz_map_pan(int right, int up)
 {
     const cz_map_view_t *v = &cz_map_view;
-    int scale = cz_map_mpp4(v->mpp);
-    int east = (right*v->cosine + up*v->sine)*scale;
-    int north = (up*v->cosine - right*v->sine)*scale;
+    i64 scale = cz_map_mpp4(v->mpp);
+    i64 east = (right*v->cosine + up*v->sine)*scale;
+    i64 north = (up*v->cosine - right*v->sine)*scale;
     /* At high magnification a whole metre spans up to four pixels.
      * Round the inverse transform symmetrically to the nearest metre. */
     if (scale < 4) {
@@ -30,7 +30,7 @@ cz_map_point_t cz_map_extent(int w, int h)
     int c = cz_map_view.cosine, s = cz_map_view.sine;
     if (c < 0) c = -c;
     if (s < 0) s = -s;
-    int scale = cz_map_mpp4(cz_map_view.mpp);
+    i64 scale = cz_map_mpp4(cz_map_view.mpp);
     return (cz_map_point_t){((w*c + h*s)*scale+65535)/65536,
                             ((w*s + h*c)*scale+65535)/65536};
 }

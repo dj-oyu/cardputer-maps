@@ -1,12 +1,12 @@
 """Offline navigation under the virtual receiver."""
 import time
 
-from czlib import test, check, image_diff
+from czlib import test, check, image_diff, read_png
 
 
 @test("maps", "ui")
 def ui_maps(ctx):
-    """Observe movement, loss, reacquisition, pan, pin and help."""
+    """Exercise the receiver, camera, prefecture zoom and named pins."""
     g = ctx.guest("ui-maps", sd=ctx.sd_image("ui"))
     g.start()
     try:
@@ -52,13 +52,57 @@ def ui_maps(ctx):
         pan = capture("fine-pan", "RIGHT")
         check(image_diff(quarter, pan) > .01, "fine pan unchanged")
         capture("help", "h")
-        capture("overview", "ESC", "o", "o", "o", "o", "o")
+        overview = capture("overview", "ESC", "o", "o", "o", "o", "o")
+
+        # The virtual town has no atlas SD files. Check the scale in the
+        # OS title independently of the background and the system clock.
+        def title(path):
+            w, h, rows = read_png(path)
+            return tuple(row[:3*w//2] for row in rows[:12*h//170])
+
+        scales = [title(overview)]
+        for mpp in (16, 32, 64, 128, 250, 500, 1000, 2000):
+            scales.append(title(capture(f"wide-{mpp}", "o")))
+        check(len(set(scales)) == len(scales), "wide zoom skipped or repeated a scale")
+        check(title(capture("wide-limit", "o")) == scales[-1], "prefecture zoom exceeded limit")
+        again = capture("detail-back", *(["i"] * 8))
+        check(image_diff(overview, again) < .01, "zoom round trip changed camera or pin")
+
+        # A single 2 km/px pan exceeds the demo pack. Keep the
+        # same focus at 16 m/px until the user explicitly recentres.
+        capture("far", *(["o"] * 8 + ["RIGHT"]))
+        blocked = capture("outside", *(["i"] * 8))
+        check(title(blocked) == scales[1], "zoom jumped outside the active pack")
+        time.sleep(1.4)
+        home = capture("home", "ENTER", "i")
+        check(title(home) == scales[0], "could not return to local detail")
+
+        results = capture("cafe-results", "s", "c", "a", "f", "e", "ENTER")
+        named = capture("cafe-pin", "ENTER")
+        check(image_diff(results, named) > .1, "search result was not opened")
+        hidden = capture("cafe-bare", "TAB")
+        shown = capture("cafe-restored", "TAB")
+        cleared = capture("cafe-clear", "w")
+        check(image_diff(named, shown) < .01, "HUD toggle lost the named pin")
+
+        # Compare only the right-hand card, excluding the route, compass
+        # and distance HUD. A pin marker alone must not satisfy the check.
+        def card(path):
+            w, h, rows = read_png(path)
+            for row in rows[46*h//170:98*h//170]:
+                for x in range(208*w//320, 316*w//320):
+                    yield row[3*x:3*x+3]
+
+        pixels = list(card(named))
+        for other in (hidden, cleared):
+            changed = sum(a != b for a, b in zip(pixels, card(other)))
+            check(changed > len(pixels) * .5, "search details pane did not toggle")
         g.key("ESC")
         time.sleep(.5)
         check(not g.faulted(), f"fault: {g.faulted()}")
     finally:
         g.stop()
-    return "simulated receiver, pan, zoom and pin"
+    return "simulated receiver, pan, prefecture zoom and named pin"
 
 
 @test("maps-tokyo", "ui")
@@ -96,11 +140,10 @@ def ui_tokyo(ctx):
             g.shot(path)
             return path
         def check_projection(name, before):
-            # Q is informational. Compare the same map once its toast expires.
-            shot(name + "-info", "q")
-            time.sleep(1.7)
-            after = shot(name + "-restored")
-            check(image_diff(before, after) < .01, name + " changed after projection help")
+            # Restore north after a manual turn on maps that support rotation.
+            shot(name + "-turn", "q")
+            after = shot(name + "-restored", "0")
+            check(image_diff(before, after) < .01, name + " changed after north reset")
 
         flat = shot("flat", "SPACE")
         if os.environ.get("CZ_MAPS_JAPAN"):

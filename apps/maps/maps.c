@@ -28,6 +28,7 @@ static cz_map_nav_t nav;
 static bool buildings, available;
 
 static bool heading, routing, hud = true;
+static char pin_name[CZ_MAP_NAME_BYTES];
 static int bearing, course, path_count, distance_m;
 
 /* Bearing at the top edge of the display, clockwise from north. */
@@ -60,11 +61,13 @@ static void destination(cz_map_point_t pin)
     route_to_pin();
 }
 
+static cz_map_point_t local_center(cz_map_point_t p);
+
 /* Fit the selected walk, including both off-network endpoints. Keep
  * room above the pin and below the route for the scale and attribution. */
 static void overview(void)
 {
-    if (receiving && !live_position()) { nav.follow=false; nav.center=nav.pin; return; }
+    if (receiving && !live_position()) { nav.follow=false; nav.center=nav.pin; nav.mpp=1; return; }
     int left = nav.position.east, right = left;
     int top = nav.position.north, bottom = top;
     for (int i = 0; i <= CZ_MAX(0,path_count); ++i) {
@@ -82,8 +85,19 @@ static void overview(void)
     if (s < 0) s = -s;
     int width = (right-left)*c + (top-bottom)*s;
     int height = (right-left)*s + (top-bottom)*c;
-    while (nav.mpp < 8 && (width > 280*16384*nav.mpp || height > 104*16384*nav.mpp))
+    /* Reserve space even if HUD is off, so Tab can restore the pane
+     * without covering either endpoint. Shift only as far as needed. */
+    while (nav.mpp < 128 && (width > (CZ_MAP_PANE_X-24)*16384*nav.mpp ||
+                           height > 84*16384*nav.mpp))
         nav.mpp *= 2;
+    if (nav.mpp>8) return;
+    int shift=width/(2*16384*nav.mpp) - (CZ_MAP_PANE_X-12-160);
+    if (shift>0) {
+        int metres=CZ_MIN(shift,(320-CZ_MAP_PANE_X)/2)*nav.mpp;
+        nav.center.east+=metres*cz_map_view.cosine/16384;
+        nav.center.north-=metres*cz_map_view.sine/16384;
+        nav.center=local_center(nav.center);
+    }
 }
 
 static bool browsing(void)
@@ -98,6 +112,7 @@ static bool live_position(void)
 
 static void reset_view(void)
 {
+    pin_name[0]=0;
     cz_map_trip_clear();
     cz_map_reset(&nav);
     if (cz_map_pack_active()>=0) nav.mpp=2;
@@ -171,6 +186,38 @@ static void segment(cz_map_point_t a, cz_map_point_t b, int width, cz_color_t co
     cz_gfx_line_w(px(a), py(a), px(b), py(b), width, color);
 }
 
+static cz_map_point_t local_center(cz_map_point_t p)
+{
+    const cz_map_grid_t *g=cz_map_grid(cz_map_pack_active());
+    int ew=cz_map_tokyo()?700:1600, ns=cz_map_tokyo()?530:1200;
+    return (cz_map_point_t){CZ_CLAMP(p.east,g?g->west:-ew,g?g->east:ew),
+                            CZ_CLAMP(p.north,g?g->south:-ns,g?g->north:ns)};
+}
+
+static bool outside_pack(void)
+{
+    cz_map_point_t p=local_center(nav.center);
+    return p.east!=nav.center.east || p.north!=nav.center.north;
+}
+
+static void zoom_step(int direction)
+{
+    static const int scales[]={-2,-1,1,2,4,8,16,32,64,128,250,500,1000,2000};
+    for (int i=0;i<(int)CZ_ARRAY_SIZE(scales);i++) {
+        if (scales[i]!=nav.mpp) continue;
+        int next=i+direction;
+        if (next<0 || next>=(int)CZ_ARRAY_SIZE(scales)) return;
+        if (scales[next]==8 && direction<0 && outside_pack()) {
+            cz_ui_toast("No detail here. Enter to return",1300);
+            return;
+        }
+        nav.mpp=scales[next];
+        return;
+    }
+}
+
+static void badge(int x, int y, const char *text, cz_color_t fg);
+
 static void draw_map(void)
 {
     cz_rect_t old, area = {0,CZ_MAP_TOP,320,CZ_MAP_BOTTOM};
@@ -178,9 +225,11 @@ static void draw_map(void)
     cz_gfx_set_clip(&area);
     if (live_position() && nav.gnss.speed_dkph && nav.gnss.course_valid) course = nav.gnss.course_deg;
     cz_map_camera(nav.center,nav.mpp,orientation());
-    if (cz_map_tokyo() || browsing()) cz_map_city(buildings);
+    if (nav.mpp>8) {
+        if (!cz_map_wide_draw(hud && nav.pinned && pin_name[0]) && hud) badge(4,34,"No atlas",CZ_ORANGE);
+    } else if (cz_map_tokyo() || browsing()) cz_map_city(buildings);
     else cz_map_basemap();
-    if (!receiving && !browsing() && !routing && !cz_map_trip_active())
+    if (nav.mpp<=8 && !receiving && !browsing() && !routing && !cz_map_trip_active())
         for (int w = 5; w >= 3; w -= 2)
             for (unsigned i = 1; i < cz_map_route_count; ++i)
                 segment(cz_map_route[i-1], cz_map_route[i], w, w == 5 ? CZ_WHITE : BLUE);
@@ -223,7 +272,7 @@ static void draw_map(void)
         cz_gfx_vline(160,CZ_MAP_CY-9,19,INK);
         cz_gfx_circle(160,CZ_MAP_CY,4,CZ_WHITE,false);
     }
-    if (cz_map_tokyo() || browsing()) {
+    if (nav.mpp<=8 && (cz_map_tokyo() || browsing())) {
         const char *credit = buildings && cz_map_has_buildings() ?
             "(c) OpenStreetMap contributors + PLATEAU" : "(c) OpenStreetMap contributors";
         cz_gfx_text_right(319,162,credit,&cz_font_5x7,CZ_WHITE,INK);
@@ -235,6 +284,14 @@ static void badge(int x, int y, const char *text, cz_color_t fg)
 {
     cz_gfx_round_rect(x,y,cz_gfx_text_width(text,SMALL)+10,14,4,INK,true);
     cz_gfx_text(x+5,y+3,text,SMALL,fg,INK);
+}
+
+static void pin_pane(void)
+{
+    if (!hud || !nav.pinned || !pin_name[0]) return;
+    const char *origin=receiving ? (live_position() ? "GPS" : NULL) :
+                       browsing() ? "Start" : live_position() ? "SIM" : NULL;
+    cz_map_pin_detail(pin_name,nav.pin,nav.position,origin);
 }
 
 static void draw(unsigned rate, bool paused)
@@ -269,8 +326,8 @@ static void draw(unsigned rate, bool paused)
     cz_gfx_text(300,24,"N",SMALL,CZ_WHITE,INK);
     cz_gfx_circle(303-10*cz_map_view.sine/16384,27-10*cz_map_view.cosine/16384,2,CORAL,true);
 
-    /* A 40-pixel bar is an exact number of metres at all six scales. */
-    snprintf(buf,sizeof buf,"%d m",10*cz_map_mpp4(nav.mpp));
+    if (nav.mpp>=250) snprintf(buf,sizeof buf,"%d km",nav.mpp/25);
+    else snprintf(buf,sizeof buf,"%d m",10*cz_map_mpp4(nav.mpp));
     cz_gfx_round_rect(4,148,56,19,4,INK,true);
     cz_gfx_text(32-cz_gfx_text_width(buf,SMALL)/2,150,buf,SMALL,CZ_WHITE,INK);
     cz_gfx_hline(12,162,40,MINT);
@@ -278,7 +335,12 @@ static void draw(unsigned rate, bool paused)
     cz_gfx_vline(51,159,4,MINT);
     badge(66,153,"H Help",CZ_WHITE);
 
-    if (!nav.pinned || (receiving && !live)) return;
+    pin_pane();
+    if (nav.mpp>8 && outside_pack()) {
+        badge(4,131,"Outside pack  Enter: return",CZ_ORANGE);
+        return;
+    }
+    if (!nav.pinned || (receiving && !live) || (!routing && pin_name[0])) return;
     if (routing && path_count>0 && live && !nav.muted) {
         static const char *const cues[]={"Start","Left","Right","Back","End"};
         cz_map_step_t next[3];
@@ -289,7 +351,9 @@ static void draw(unsigned rate, bool paused)
                 (int)round(hypot(nav.pin.east-path[0].east,nav.pin.north-path[0].north)));
         else snprintf(buf,sizeof buf,"%s in %d m   Walk %d m",
                       cues[next[1].action],next[1].metres,distance_m);
-    } else if (routing && path_count>0)
+    } else if (routing && path_count==1)
+        snprintf(buf,sizeof buf,"Same walk node");
+    else if (routing && path_count>0)
         snprintf(buf,sizeof buf,"Walk %d m",distance_m);
     else if (routing)
         snprintf(buf,sizeof buf,"No path");
@@ -366,7 +430,7 @@ static void help(void)
     bool sim = !receiving && !plan;
     const char *rows[] = {
         "Arrows  Pan        Enter  Follow",
-        "I/O     Zoom       Q/E    Rotate 15",
+        "I/O     Zoom to atlas  Q/E Rotate 15",
         "0       North up   U      Course up",
         "3       Buildings  Tab    HUD",
         "S       Find       V      Search mode",
@@ -482,6 +546,12 @@ wait_for_input:
             paused=true;
             continue;
         }
+        if (!cz_map_region_active() && nav.mpp>8 && outside_pack() &&
+            ((browsing() && !receiving && key==CZ_KEY_R) ||
+             (!nav.pinned && (key==CZ_KEY_W || key==CZ_KEY_Y || key==CZ_KEY_D)))) {
+            cz_ui_toast("Outside local map",1000);
+            continue;
+        }
         if (browsing() && !receiving && !cz_map_region_active() && key==CZ_KEY_R) {
             nav.position=nav.center;
             route_to_pin();
@@ -518,7 +588,8 @@ wait_for_input:
             cz_ui_set_tick(0);
             timer = 0;
             cz_map_point_t pin;
-            if (cz_map_saved(false,nav.pinned,nav.pinned ? nav.pin : nav.center,&pin)) {
+            if (cz_map_saved_named(false,nav.pinned,nav.pinned ? nav.pin : nav.center,
+                                   &pin,pin_name,sizeof pin_name)) {
                 destination(pin);
                 overview();
             }
@@ -528,7 +599,8 @@ wait_for_input:
             cz_map_point_t pin;
             cz_ui_set_tick(0);
             timer = 0;
-            if (cz_map_choose(live_position()?nav.position:nav.center,&pin,backend)) {
+            if (cz_map_choose_named(live_position()?nav.position:local_center(nav.center),&pin,backend,
+                                    pin_name,sizeof pin_name)) {
                 destination(pin);
                 overview();
             }
@@ -591,6 +663,7 @@ wait_for_input:
         case CZ_KEY_R:
             cz_map_trip_clear();
             cz_map_reset(&nav);
+            pin_name[0]=0;
             routing = paused = false;
             break;
         case CZ_KEY_N: paused = true; step(1); break;
@@ -598,25 +671,27 @@ wait_for_input:
         case CZ_KEY_SPACE: paused = !paused; break;
         case CZ_KEY_G: cz_map_signal(&nav); route_to_pin(); break;
         case CZ_KEY_W:
+            pin_name[0]=0;
             if (nav.pinned) nav.pinned = routing = false;
             else destination(nav.center);
             break;
         case CZ_KEY_ENTER: nav.follow = true; nav.center = nav.position; break;
         case CZ_KEY_I:
-            nav.mpp=nav.mpp>1 ? nav.mpp/2 : nav.mpp==1 ? -1 : -2;
+            zoom_step(-1);
             break;
         case CZ_KEY_O:
-            nav.mpp=nav.mpp==-2 ? -1 : nav.mpp==-1 ? 1 : CZ_MIN(8,nav.mpp*2);
+            zoom_step(1);
             break;
         case CZ_KEY_LEFT: case CZ_KEY_RIGHT: case CZ_KEY_UP: case CZ_KEY_DOWN:
             nav.follow = false;
             nav.center = cz_map_pan(((key == CZ_KEY_RIGHT)-(key == CZ_KEY_LEFT))*32,
                                     ((key == CZ_KEY_UP)-(key == CZ_KEY_DOWN))*24);
-            int ew = cz_map_tokyo() ? 700 : 1600;
-            int ns = cz_map_tokyo() ? 530 : 1200;
-            const cz_map_grid_t *g=cz_map_grid(cz_map_pack_active());
-            nav.center.east = CZ_CLAMP(nav.center.east,g?g->west:-ew,g?g->east:ew);
-            nav.center.north = CZ_CLAMP(nav.center.north,g?g->south:-ns,g?g->north:ns);
+            if (nav.mpp<=8) nav.center=local_center(nav.center);
+            else {
+                /* Bound atlas travel to the vicinity of this pack. */
+                nav.center.east=CZ_CLAMP(nav.center.east,-600000,600000);
+                nav.center.north=CZ_CLAMP(nav.center.north,-600000,600000);
+            }
             break;
         }
     }

@@ -26,6 +26,17 @@ reports. Satellite count and HDOP need fresh GGA reports.
 
 ## Rendering
 
+The local camera continues through eight atlas levels from 16 to 2,000 m/px.
+The renderer converts JPM1 coordinates through the active pack's origin
+and longitude scale. It keeps a single regional file in memory and falls
+back to the national file if the regional file is unavailable. The M/J/K/B
+browser retains its own camera. Switching zoom does not change the pack,
+position, destination or bearing. Outside local bounds, zoom stops at
+16 m/px. Panning is bounded to 600 km per axis from the pack origin.
+The search dialog copies the selected UTF-8 name before freeing POI data.
+The HUD reserves the right 112 pixels for a named pin. Route fitting
+accounts for the pane, including while the HUD is hidden.
+
 Roads start on GL and 3 toggles the building overlay. The CPU draws the
 base map. On hardware, the road and PLATEAU GPU layers use OpenGL.
 The app fills LCD rows 12–169. The centre is (160, 91) and the OS bar
@@ -144,7 +155,7 @@ The camera applies one fixed-point rotation to street geometry, label
 anchors, building bases, the trail, pins and paths. Text stays horizontal.
 Course up holds the last moving course while stopped or stale. Pan uses
 the inverse rotation. The initial place overview fits the destination and
-walk when possible within the four available scales. Routes are recomputed
+walk when possible using the detail and overview scales. Routes are recomputed
 at each playback update with a fresh fix. These routes are experimental.
 Press P to replace the simulated trip with a selected walk.
 The [geometry benchmark](maps-qpu.md)

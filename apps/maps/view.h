@@ -31,7 +31,7 @@ cz_map_point_t cz_map_extent(int half_width, int half_height);
 static inline cz_map_pixel_t cz_map_pixel(int east, int north)
 {
     const cz_map_view_t *v = &cz_map_view;
-    int e = east - v->center.east, n = north - v->center.north;
+    i64 e = east - v->center.east, n = north - v->center.north;
     int scale = cz_map_mpp4(v->mpp) * 4096;
     return (cz_map_pixel_t){160 + (e*v->cosine - n*v->sine)/scale,
                            CZ_MAP_CY - (e*v->sine + n*v->cosine)/scale};

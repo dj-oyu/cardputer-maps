@@ -32,6 +32,12 @@ static int read_saved(const char *path, const char *tag, u8 *buf)
 
 bool cz_map_saved(bool sapporo, bool pinned, cz_map_point_t point, cz_map_point_t *selected)
 {
+    return cz_map_saved_named(sapporo,pinned,point,selected,NULL,0);
+}
+
+bool cz_map_saved_named(bool sapporo, bool pinned, cz_map_point_t point, cz_map_point_t *selected,
+                         char *name, size_t capacity)
+{
     const char *path=sapporo ? "/sd/maps/sapporo.fav" : "/sd/maps/tokyo.fav";
     const char *tmp=sapporo ? "/sd/maps/sapporo.tmp" : "/sd/maps/tokyo.tmp";
     const char *id=sapporo || cz_map_tokyo() ? NULL : cz_map_pack_name(cz_map_pack_active());
@@ -70,6 +76,7 @@ bool cz_map_saved(bool sapporo, bool pinned, cz_map_point_t point, cz_map_point_
         u8 *p=buf+4+(choice-1)*STRIDE;
         if (!action) {
             *selected=(cz_map_point_t){coord(p),coord(p+2)};
+            if (name && capacity) snprintf(name,capacity,"%s",names[choice]);
             return true;
         }
         if (action!=1 || !cz_ui_confirm("Remove place?",names[choice])) return false;

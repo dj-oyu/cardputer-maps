@@ -93,6 +93,31 @@ int cz_map_rank_distances(const u8 *data, size_t size, const char *query, cz_map
 }
 
 #ifndef CZ_MAP_PLACES_HOST
+/* Leave the compass and the map attribution unobstructed. The box wraps
+ * at word or glyph boundaries, including names without ASCII spaces. */
+void cz_map_pin_detail(const char *name, cz_map_point_t pin, cz_map_point_t from,
+                       const char *origin)
+{
+    if (!name[0]) return;
+    const cz_color_t ink=CZ_RGB(18,42,62), mint=CZ_RGB(89,235,194);
+    const cz_font_t *font=&cz_font_6x8;
+    const cz_rect_t box={CZ_MAP_PANE_X+6,65,310,125};
+    int lines=cz_gfx_text_box(&box,name,font,CZ_WHITE,ink,CZ_ALIGN_LEFT,10,false);
+    int bottom=box.y0+10*CZ_CLAMP(lines,1,6);
+    cz_gfx_round_rect(CZ_MAP_PANE_X,46,108,bottom+23-46,6,ink,true);
+    cz_gfx_circle(box.x0+3,55,3,CZ_RGB(255,106,106),true);
+    cz_gfx_text(box.x0+11,52,"PIN",font,mint,ink);
+    cz_gfx_text_right(box.x1,52,"W Clear",font,CZ_WHITE,ink);
+    cz_gfx_text_box(&box,name,font,CZ_WHITE,ink,CZ_ALIGN_LEFT,10,true);
+    cz_gfx_hline(box.x0,bottom+3,box.x1-box.x0,CZ_RGB(53,81,99));
+    char buf[24];
+    if (origin) {
+        int d=(int)round(hypot(pin.east-from.east,pin.north-from.north));
+        snprintf(buf,sizeof buf,"%s  %d m",origin,d);
+    } else snprintf(buf,sizeof buf,"No fix");
+    cz_gfx_text(box.x0,bottom+9,buf,font,mint,ink);
+}
+
 static int town(const char *query, cz_map_point_t origin, cz_map_place_t *out)
 {
     static const struct { int x,y; const char *name, *tags; } places[] = {
@@ -131,6 +156,12 @@ static float *nearby(const u8 *data, size_t size, cz_map_point_t origin, int bac
 }
 
 bool cz_map_choose(cz_map_point_t origin, cz_map_point_t *selected, int backend)
+{
+    return cz_map_choose_named(origin,selected,backend,NULL,0);
+}
+
+bool cz_map_choose_named(cz_map_point_t origin, cz_map_point_t *selected, int backend,
+                         char *name, size_t capacity)
 {
     const char *path = cz_map_sapporo() ? "/sd/maps/jp/places.bin" : cz_map_optional("places.bin","/sd/maps/places.bin");
     char *data = NULL;
@@ -190,6 +221,7 @@ bool cz_map_choose(cz_map_point_t origin, cz_map_point_t *selected, int backend)
         int choice = cz_ui_menu_ex(scores ? "Best matches" : "Nearest places",names,distances,n,0);
         if (choice >= 0 && choice < n) {
             *selected = hits[choice].pos;
+            if (name && capacity) snprintf(name,capacity,"%s",names[choice]);
             ok = true;
             break;
         }

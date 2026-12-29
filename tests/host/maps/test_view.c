@@ -4,13 +4,14 @@
 void test_view(void)
 {
     cz_map_point_t c = {-45,70};
-    const int zoom[] = {-2, -1, 1, 2, 4, 8};
+    const int zoom[] = {-2, -1, 1, 2, 4, 8, 16, 32, 64, 128, 250, 500, 1000, 2000};
     for (unsigned i = 0; i < CZ_ARRAY_SIZE(zoom); ++i) {
         int m = zoom[i];
-        assert(cz_map_mpp4(m) == (1 << i));
+        int scale = i < 2 ? (1 << i) : 4*m;
+        assert(cz_map_mpp4(m) == scale);
         cz_map_camera(c,m,0);
-        assert(cz_map_pan(32,24).east == c.east + (8 << i));
-        assert(cz_map_pan(32,24).north == c.north + (6 << i));
+        assert(cz_map_pan(32,24).east == c.east + 8*scale);
+        assert(cz_map_pan(32,24).north == c.north + 6*scale);
         for (int a = 0; a < 360; ++a) {
             cz_map_camera(c,m,a);
             cz_map_point_t d = cz_map_extent(160,79);

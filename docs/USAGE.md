@@ -13,6 +13,17 @@ status bar. The title shows the pack and metres per pixel. The UI is in English.
 * **Tab** hides or restores the HUD. The route, pins, position, attribution
   and OS bar remain. **H** opens controls even when the HUD is hidden.
 
+* Keep pressing **O** beyond 8 m/px for 16, 32, 64, 128, 250, 500, 1,000
+  and 2,000 m/px. At 500 m/px the screen spans 160 km. Install regional
+  files or japan.bin under /sd/maps/jp. **No atlas** indicates unavailable
+  coverage. The teal outline marks the active detail pack. Pan back inside
+  it or press **Enter** to return to your position, then **I** to zoom in.
+  The atlas uses generalized shapes and labels. **S** still searches the
+  active local pack. **A** changes the pack.
+* **S** then **Enter** with an empty query lists nearby places. Select a
+  result with **Enter**. The right pane identifies the pin and shows its
+  straight-line distance from the start, simulated position or GPS fix.
+  **Tab** hides the pane with the HUD. **W** clears the pin and route.
 * **A** in the local view selects an installed city pack. A change resets
   the view and pin. **PLAN** marks offline browsing of a local pack. **SIM** means the
   virtual receiver is active. The Tokyo simulation walks towards Kokyo Gaien.
