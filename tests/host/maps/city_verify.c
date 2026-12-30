@@ -64,6 +64,7 @@ static u8 disk[129*PAGE_SIZE];
 void *cz_malloc(size_t size) { return malloc(size); }
 void cz_free(void *p) { free(p); }
 u64 cz_time_us(void) { return 0; }
+bool cz_should_yield(void) { return false; }
 void cz_yield(void) {}
 i64 cz_fsize(cz_file_t *f) { (void)f; return sizeof disk; }
 i64 cz_seek(cz_file_t *f, i64 off, int whence)
@@ -253,9 +254,30 @@ static void check_visible_rows(void)
     idx=chunk_bounds=NULL;
 }
 
+static void check_mesh_edges(void)
+{
+    cz_map_view = (cz_map_view_t){.cosine=16384, .mpp=1};
+    u8 xyz[18] = {0};
+    assert(mesh_outside(xyz, 3, 8*163, 0));
+    assert(!mesh_outside(xyz, 3, 8*162, 0));
+    /* An elevated vertex brings the roof into view. */
+    assert(mesh_outside(xyz, 3, 0, -8*90));
+    xyz[16]=192;
+    assert(!mesh_outside(xyz, 3, 0, -8*90));
+    /* The edge spans the entire view even though both endpoints miss. */
+    put32(xyz, (u16)(-8*200));
+    put32(xyz+6, 8*200);
+    assert(!mesh_outside(xyz, 2, 0, 0));
+    cz_map_view.cosine=0;
+    cz_map_view.sine=16384;
+    assert(!mesh_outside(xyz, 2, 0, 0));
+    assert(mesh_outside(xyz, 2, 0, 8*170));
+}
+
 int main(void)
 {
     pack = &packs[0];
+    check_mesh_edges();
     check_order(1);
     check_order(67);
     check_order(65535);

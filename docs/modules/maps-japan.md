@@ -97,12 +97,20 @@ of last use. Each remount builds its own translated indices and bounds.
 
 Within 900 m of an approaching boundary the map uses the world-space
 pan or fix delta to queue the next strip of three cells (five diagonally).
-A single low-priority worker sleeps when its queue is empty. Turning
+A single low-priority worker sleeps when its queue is empty. At each
+compressed input refill (up to 1 KiB), the inflater checks whether to
+yield to a runnable thread. This lets the renderer resume its V3D
+completion checks before the next 32 KiB output block fills. Turning
 replaces queued requests. A matching foreground read joins an active
 decode. A failed prefetch never publishes partial data. Closing Maps
 joins the worker before freeing the cache and the index.
 No extracted files are written. A standalone SDK without the OS inflater
 can load only the uncompressed format.
+
+For both formats, the building pass skips a mesh only when all projected
+vertices lie beyond the same viewport edge, with a two-pixel guard for
+rounding. The projection includes elevation and rotation. An edge may
+cross the screen even when both endpoints are outside.
 
 JPN1 uses a 16-byte little-endian header (magic, row count, row size, CRC32
 of all rows). Each 32-byte row sorted by y then x stores u16 x and y, then

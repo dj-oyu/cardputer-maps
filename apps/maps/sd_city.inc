@@ -531,6 +531,25 @@ static cz_map_pixel_t project_point(int x, int y, int h) {
     return (cz_map_pixel_t){160 + (((i64)x * v->cosine - (i64)y * v->sine) / 16384 + h / 6) / units,
                             CZ_MAP_CY - (((i64)x * v->sine + (i64)y * v->cosine) / 16384 + h / 2) / units};
 }
+/* Chunk radii include height in every direction. Before submitting a
+ * building, reject it only if every vertex lies beyond the same edge.
+ * Leave two pixels for shader rounding. The common in-view case takes
+ * one vertex, and a mesh spanning the viewport still goes through. */
+static bool mesh_outside(const u8 *xyz, unsigned n, int east, int north)
+{
+    unsigned sides = 15;
+    for (unsigned i = 0; i < n; ++i, xyz += 6) {
+        cz_map_pixel_t at = project_point(east + (i16)r16(xyz),
+                                          north + (i16)r16(xyz + 2),
+                                          (i16)r16(xyz + 4));
+        sides &= (at.x < -2) | ((at.x > 322) << 1) |
+                 ((at.y < CZ_MAP_TOP - 2) << 2) | ((at.y > CZ_MAP_BOTTOM + 2) << 3);
+        if (!sides)
+            return false;
+    }
+    return true;
+}
+
 /* Render far buildings first for the oblique projection, independently
  * of their SD block and current compass bearing. */
 static unsigned building_count, drawn_count;
@@ -657,6 +676,10 @@ static bool draw_stream(bool city) {
                         return false;
                     const u8 *xyz = a + 20;
                     a = xyz + 6 * nv;
+                    if (mesh_outside(xyz, nv, vx, vy)) {
+                        a += 8 * nt + 2 * (nv & 1);
+                        continue;
+                    }
                     if (!map_mesh(xyz, a, nt, vx, vy))
                         return false;
 #if defined(CZ_MAP_BENCH) && defined(CZ_V3D_STALL_BENCH)

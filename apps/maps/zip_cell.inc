@@ -16,6 +16,9 @@ static ssize_t zip_read(void *arg, u8 *buf, size_t len)
     memcpy(buf,io->src,len);
     io->left-=len;
     io->src+=len;
+    /* A V3D completion may have made the UI runnable while inflating.
+     * Check at each input refill rather than waiting for 32 KiB of output. */
+    if (cz_should_yield()) cz_yield();
     return len;
 }
 
