@@ -36,7 +36,7 @@ def verify(out):
                     raise ValueError("wrong dataset")
                 f.seek(offset)
                 block = zlib.decompress(f.read(size), -15)
-            if len(block) != raw or raw > 4 << 20 or not block.startswith(kind) or zlib.crc32(block) != check:
+            if len(block) != raw or raw > 4 << 20 or not block.startswith((kind, b'CHN2') if i else kind) or zlib.crc32(block) != check:
                 raise ValueError("bad data stream")
             sizes[i].append(size)
     stats = dict(cells=count, index_bytes=len(data))

@@ -3,7 +3,7 @@
 python3 -B tools/maps/japan_walk2.py --out build/walk2 build/osm/*.osm.pbf
 """
 import argparse
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from contextlib import ExitStack
 import hashlib
 import json
@@ -216,6 +216,63 @@ def read_bucket(path):
     return rows
 
 
+def chains(graph):
+    """Encode undirected degree-two runs without dropping any snap target.
+
+    Each run has an edge count followed by count+1 local vertex IDs. Keeping
+    the vertices and border table verbatim also preserves isolated loops.
+    """
+    _, nv, ne, _ = NET.unpack_from(graph)
+    start = NET.size + nv*4
+    end = start + ne*4
+    edges = list(struct.iter_unpack("<HH", graph[start:end]))
+    incident = [[] for _ in range(nv)]
+    for i, (a, b) in enumerate(edges):
+        incident[a].append(i)
+        incident[b].append(i)
+    used = bytearray(ne)
+    data = bytearray(b"CHN2")
+    data.extend(graph[4:start])
+    for i, pair in enumerate(edges):
+        if used[i]:
+            continue
+        used[i] = 1
+        path = deque(pair)
+        for side, append in ((-1, path.append), (0, path.appendleft)):
+            while len(path) <= 65535:
+                v = path[side]
+                if len(incident[v]) != 2:
+                    break
+                first, second = incident[v]
+                j = second if used[first] else first
+                if used[j]:
+                    break
+                used[j] = 1
+                a, b = edges[j]
+                append(b if a == v else a)
+        data.extend(struct.pack(f"<H{len(path)}H", len(path)-1, *path))
+    data.extend(graph[end:])
+    return data
+
+
+def deflate(data):
+    stream = zlib.compressobj(6, wbits=-15)
+    return stream.compress(data) + stream.flush()
+
+
+def compress_layer(data, stats):
+    blob = deflate(data)
+    if data.startswith(b"NET2"):
+        chained = chains(data)
+        if len(chained) <= LIMIT:
+            candidate = deflate(chained)
+            if len(candidate) < len(blob):
+                stats["chain_cells"] += 1
+                stats["chain_savings"] += len(blob) - len(candidate)
+                return chained, candidate
+    return data, blob
+
+
 def write(paths, out, dataset, stats):
     rows, sizes = {}, []
     shard, file = -1, None
@@ -224,8 +281,7 @@ def write(paths, out, dataset, stats):
         nonlocal shard, file
         if not data:
             return (0, 0, 0, 0)
-        stream = zlib.compressobj(6, wbits=-15)
-        blob = stream.compress(data) + stream.flush()
+        data, blob = compress_layer(data, stats)
         if len(data) > LIMIT or len(blob) >= LIMIT:
             raise ValueError("cell exceeds 4 MiB")
         if file is None or file.tell()+len(blob) > SHARD:
@@ -285,7 +341,7 @@ def build(sources, out, tmp=None):
                 reader(path, Stage(files, stats))
         stats["scratch_bytes"] = sum(p.stat().st_size for p in paths)
         stats["stage_s"] = round(time.monotonic()-start, 3)
-        stamp = hashlib.sha256(b"JWA2" + b"".join(bytes.fromhex(h["sha256"]) for h in hashes))
+        stamp = hashlib.sha256(b"JWA2-CHN2" + b"".join(bytes.fromhex(h["sha256"]) for h in hashes))
         dataset = struct.unpack("<II", stamp.digest()[:8])
         out.mkdir(parents=True)
         (out/"walk2-license.txt").write_text(NOTICE, encoding="utf-8")
