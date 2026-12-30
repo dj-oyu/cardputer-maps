@@ -228,11 +228,13 @@ JWA1 even when a particular cell is missing. Map display still uses JPZ1.
   neighboring cells. The UI flags detours above 2.5 times the direct distance
   plus 50 m. The graph uses at most 65535 vertices and
   524288 edges. Dense neighborhoods may be clipped. The route output holds up to 4096 points.
-* Endpoint selection starts from the nearest connected pair and permits
+* Nearby endpoint selection starts from the nearest connected pair and permits
   alternatives at most 15 m farther from either end, within 125 m overall.
-  Exact anchors stay fixed. Gap metres cost four times a routed metre during
-  selection and are shown separately. Nearby searches also project the endpoints onto
-  the interiors of mapped edges without joining coincident roads. Routes are suggestions only.
+  Exact anchors stay fixed. A gap metre costs four routed metres. For the
+  first 10 m beyond the nearest connected anchor, each additional gap metre
+  costs another eight routed metres. This caps the extra preference at 80 m
+  per endpoint. Gaps are displayed separately. Both searches project onto
+  mapped edges without joining coincident roads. Routes are suggestions only.
 
 
 ### Regional pilot
@@ -294,8 +296,10 @@ When either endpoint is over 2000 m from the grid origin on either axis,
 the planner switches to A* with 32-bit vertex indices. It reads cells intersecting
 the endpoint segment with 750 m of padding. On disconnected paths it tries
 2100 m. Joins require matching OSM IDs and consistent projected coordinates.
-The start and end use mapped vertices within 125 m and the same fourfold gap
-penalty. A* uses centimetre edge costs rounded up and a straight-line heuristic
+The start and end can lie on mapped vertices or inside edges within 125 m.
+Each gap metre costs six routed metres during selection. Only the traversed
+part of the edge contributes to road length, including when both anchors
+lie inside the same edge. Projected endpoints never modify the cached graph. A* uses centimetre edge costs rounded up and a straight-line heuristic
 rounded down. Results are limited to the searched corridor. The limits are
 32 cells, 300000 vertices, 450000 edges, 4096 output points and coordinates
 within 20 km per axis of the active cell centre. The planner can miss longer

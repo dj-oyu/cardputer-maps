@@ -177,6 +177,18 @@ static void alternatives(void)
     write_pair(v,2,100,15);
     assert(PLAN(&g,P(0,0),P(100,0)) == 4 && metres == 120);
     cz_jp_walk_reset();
+    /* At a station prefer extending the mapped route by 100 m to
+     * skipping 12 m off-network. The preference has a finite cap. */
+    write_pair(v,1,0,55);
+    write_pair(v,2,100,55);
+    assert(PLAN(&g,P(0,0),P(100,0)) == 4 && metres == 200);
+    assert(route[0].north == 5 && route[3].north == 5);
+    assert(PLAN(&g,P(100,0),P(0,0)) == 4 && metres == 200);
+    cz_jp_walk_reset();
+    write_pair(v,1,0,155);
+    write_pair(v,2,100,155);
+    assert(PLAN(&g,P(0,0),P(100,0)) == 2 && metres == 100);
+    cz_jp_walk_reset();
     /* An isolated path around the midpoint must not consume both gaps. */
     write_pair(v,1,0,305);
     write_pair(v,2,20,305);

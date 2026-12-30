@@ -119,9 +119,32 @@ static void verify(int lat,int lon,cz_map_point_t from,cz_map_point_t to)
     assert(m==other && !memcmp(path,again,changed*sizeof *path) && decoded>cold);
 }
 
+/* Two perpendicular, disconnected roads. The middle vertex of the
+ * horizontal road must appear only when traversing its two segments. */
+static void projections(void)
+{
+    jp_node_t v[]={{-500,0,0},{0,0,1},{500,0,3},{200,-500,4},{200,500,5},{0,0,6}};
+    u32 arcs[]={1,0,2,1,4,3};
+    jp_graph_t graph={.v=v,.arcs=arcs,.count=5,.radius=1125};
+    jp_visit_t work[5];
+    cz_map_point_t path[3],a={-250,8},b={350,-4},c={-150,-1},d={205,300};
+    int m=0;
+    assert(jp_astar(&graph,&(jp_queue_t){.visit=work},a,b,path,3,&m)==3);
+    assert(m==600 && path[0].east==-250 && path[1].east==0 && path[2].east==350);
+    assert(!path[0].north && !path[1].north && !path[2].north);
+    assert(jp_astar(&graph,&(jp_queue_t){.visit=work},a,b,path,2,&m)==-CZ_ENOSPC);
+    assert(jp_astar(&graph,&(jp_queue_t){.visit=work},a,c,path,2,&m)==2);
+    assert(m==100 && path[0].east==-250 && path[1].east==-150);
+    assert(jp_astar(&graph,&(jp_queue_t){.visit=work},a,c,path,1,&m)==-CZ_ENOSPC);
+    assert(jp_astar(&graph,&(jp_queue_t){.visit=work},a,d,path,3,&m)==-CZ_EHOSTUNREACH);
+    a.north=126;
+    assert(jp_astar(&graph,&(jp_queue_t){.visit=work},a,c,path,3,&m)==-CZ_ENOENT);
+}
+
 int main(int argc,char **argv)
 {
     assert(argc==2);
+    projections();
     root=argv[1];
     cz_map_point_t tokyo={416,-699}, sapporo={-952,688};
     verify(356812000,1397671000,tokyo,(cz_map_point_t){416-6144,-699});

@@ -249,8 +249,18 @@ static unsigned pop(void)
     return result;
 }
 
-/* Keep the nearest connected anchors. Allow another way within 15 m
- * extra per end, charging unmapped gaps four times the mapped length. */
+/* Each gap costs four times the mapped length. A farther alternative
+ * can cross a wall or leave a station, so charge an additional 8x for
+ * the first 10 m beyond the connected anchor. Cap that preference at
+ * 80 m per end to keep a long detour from eclipsing a usable shortcut.
+ * All distances here are decimetres. Only mapped metres are displayed. */
+static unsigned access_cost(snap_t anchor, unsigned gap)
+{
+    unsigned extra = gap > anchor.gap ? gap-anchor.gap : 0;
+    return PENALTY*gap + 8*(extra < 100 ? extra : 100);
+}
+
+/* Allow another way within 15 m extra per end. */
 static bool eligible(snap_t anchor, unsigned a, unsigned b, unsigned gap,
                      cz_map_point_t p, cz_map_point_t fix, cz_map_point_t other)
 {
@@ -294,7 +304,7 @@ int cz_jp_walk(const cz_jp_cell_t *cell, cz_map_point_t from, cz_map_point_t to,
         unsigned d2 = squared(p,from);
         if (d2 > SNAP*SNAP) continue;
         unsigned gap = dm(d2);
-        if (eligible(start,i,NONE,gap,p,from,to)) seed(i,NONE,PENALTY*gap);
+        if (eligible(start,i,NONE,gap,p,from,to)) seed(i,NONE,access_cost(start,gap));
     }
 
     unsigned visited = 0, best = NONE, extra = 0;
@@ -308,12 +318,12 @@ int cz_jp_walk(const cz_jp_cell_t *cell, cz_map_point_t from, cz_map_point_t to,
         cz_map_point_t p = point(a), q = point(b);
         projection_t r, s;
         if (!project(from,p,q,&r) || !eligible(start,a,b,r.gap,r.pos,from,to)) continue;
-        seed(a,b,PENALTY*r.gap+r.along);
-        seed(b,a,PENALTY*r.gap+dm(squared(p,q))-r.along);
+        seed(a,b,access_cost(start,r.gap)+r.along);
+        seed(b,a,access_cost(start,r.gap)+dm(squared(p,q))-r.along);
         if (!project(to,p,q,&s) || !eligible(end,a,b,s.gap,s.pos,to,from)) continue;
         unsigned d = r.along > s.along ? r.along-s.along : s.along-r.along;
         if (apart && !squared(r.pos,s.pos)) continue;
-        unsigned total = d + PENALTY*(r.gap+s.gap);
+        unsigned total = d + access_cost(start,r.gap) + access_cost(end,s.gap);
         if (total < score) {
             score = total;
             direct = r.pos;
@@ -330,10 +340,10 @@ int cz_jp_walk(const cz_jp_cell_t *cell, cz_map_point_t from, cz_map_point_t to,
             unsigned gap = dm(d2);
             if (eligible(end,v,NONE,gap,p,to,from) &&
                 !(apart && nodes[v].parent == NONE && nodes[v].via == NONE) &&
-                nodes[v].cost + PENALTY*gap < score) {
+                nodes[v].cost + access_cost(end,gap) < score) {
                 best = v;
                 extra = 0;
-                score = nodes[v].cost + PENALTY*gap;
+                score = nodes[v].cost + access_cost(end,gap);
             }
         }
         for (unsigned i = nodes[v].first; i < nodes[v+1].first; i++) {
@@ -351,7 +361,7 @@ int cz_jp_walk(const cz_jp_cell_t *cell, cz_map_point_t from, cz_map_point_t to,
                 (nodes[v].parent == NONE && nodes[v].via == w)) continue;
             projection_t r;
             if (!project(to,p,point(w),&r) || !eligible(end,v,w,r.gap,r.pos,to,from)) continue;
-            u64 total = nodes[v].cost + r.along + PENALTY*r.gap;
+            u64 total = nodes[v].cost + r.along + access_cost(end,r.gap);
             if (total < score) {
                 best = v;
                 finish = r.pos;

@@ -32,6 +32,7 @@ typedef struct {
     jp_node_t *v;
     u32 *arcs;
     unsigned count;
+    int radius;
     u64 deadline;
 } jp_graph_t;
 
@@ -189,6 +190,9 @@ static int jp_build(jp_graph_t *s,jp_part_t *parts,int count)
         for (unsigned j=0;j<p->cell.nedges;j++) {
             jp_breathe(s,j);
             unsigned a=p->ids[r16(p->cell.edges+4*j)],b=p->ids[r16(p->cell.edges+4*j+2)];
+            int dx=s->v[a].x-s->v[b].x,dy=s->v[a].y-s->v[b].y;
+            int span=CZ_MAX(dx<0?-dx:dx,dy<0?-dy:dy);
+            s->radius=CZ_MAX(s->radius,span+125);
             s->arcs[--s->v[a].first]=b;
             s->arcs[--s->v[b].first]=a;
         }
@@ -204,11 +208,68 @@ static unsigned jp_cm(int x,int y,bool up)
     return up ? CZ_MAX(1u,(unsigned)ceil(cm)) : (unsigned)cm;
 }
 
-static unsigned jp_gap(const jp_node_t *v,cz_map_point_t point)
+/* One metre off the mapped network costs six metres on it. Bound the
+ * visible gap independently at each end, and exclude it from road length. */
+static unsigned jp_gap(int x,int y)
 {
-    int x=v->x-point.east,y=v->y-point.north;
     if (x < -125 || x>125 || y < -125 || y>125 || x*x+y*y>125*125) return JP_UNSET;
-    return 4*jp_cm(x,y,false);
+    return 6*jp_cm(x,y,false);
+}
+
+/* Only interior projections: exact endpoints are already vertex candidates.
+ * A projected location cannot bridge disconnected roads at a crossing. */
+static unsigned jp_project(const jp_node_t *v,const jp_node_t *w,cz_map_point_t p,
+                           cz_map_point_t *out)
+{
+    int x=p.east-v->x,y=p.north-v->y,dx=w->x-v->x,dy=w->y-v->y;
+    if (x<CZ_MIN(0,dx)-125 || x>CZ_MAX(0,dx)+125 ||
+        y<CZ_MIN(0,dy)-125 || y>CZ_MAX(0,dy)+125) return JP_UNSET;
+    i64 dot=(i64)x*dx+(i64)y*dy,len=(i64)dx*dx+(i64)dy*dy;
+    if (dot<=0 || dot>=len) return JP_UNSET;
+    double t=(double)dot/len;
+    out->east=(int)round(v->x+t*dx);
+    out->north=(int)round(v->y+t*dy);
+    return jp_gap(p.east-out->east,p.north-out->north);
+}
+
+typedef struct {
+    cz_map_point_t to,a,b;
+    unsigned score,cm;
+} jp_direct_t;
+
+/* Consider each incident edge from both directions. Recompute just the
+ * winning anchors at reconstruction, leaving the cached graph immutable. */
+static unsigned jp_access(const jp_graph_t *s,unsigned id,cz_map_point_t point,
+                          cz_map_point_t *anchor,unsigned *along,jp_direct_t *direct)
+{
+    const jp_node_t *v=s->v+id;
+    int x=point.east-v->x,y=point.north-v->y;
+    int r=s->radius;
+    if (x < -r || x>r || y < -r || y>r) return JP_UNSET;
+    unsigned best=jp_gap(x,y);
+    *anchor=(cz_map_point_t){v->x,v->y};
+    *along=0;
+    for (unsigned i=v->first;i<v[1].first;i++) {
+        const jp_node_t *w=s->v+s->arcs[i];
+        cz_map_point_t a,b;
+        unsigned gap=jp_project(v,w,point,&a);
+        if (gap==JP_UNSET) continue;
+        unsigned d=jp_cm(a.east-v->x,a.north-v->y,true);
+        if (gap+d<best) {
+            *anchor=a;
+            *along=d;
+            best=gap+d;
+        }
+        /* Two fixes on one segment need no excursion to its endpoints. */
+        if (direct && id<s->arcs[i]) {
+            unsigned end=jp_project(v,w,direct->to,&b);
+            if (end==JP_UNSET) continue;
+            unsigned cm=jp_cm(a.east-b.east,a.north-b.north,true);
+            if (gap+cm+end<direct->score)
+                *direct=(jp_direct_t){direct->to,a,b,gap+cm+end,cm};
+        }
+    }
+    return best;
 }
 
 static void jp_insert(jp_queue_t *s,unsigned id,unsigned parent,unsigned cost,const jp_node_t *p,cz_map_point_t to)
@@ -255,23 +316,26 @@ static int jp_astar(jp_graph_t *s,jp_queue_t *q,cz_map_point_t from,cz_map_point
                     cz_map_point_t *path,int cap,int *metres)
 {
     bool target=false;
+    jp_direct_t direct={.to=to,.score=JP_UNSET};
+    cz_map_point_t head={0},tail={0};
+    unsigned first=0,last=0;
     for (unsigned i=0;i<s->count;i++) {
         jp_breathe(s,i);
         q->visit[i].cost=JP_UNSET;
         q->visit[i].slot=0;
         if (s->v[i].first==s->v[i+1].first) continue;
-        unsigned gap=jp_gap(&s->v[i],from);
+        unsigned gap=jp_access(s,i,from,&head,&first,&direct);
         if (gap!=JP_UNSET) jp_insert(q,i,JP_UNSET,gap,&s->v[i],to);
-        if (!target && jp_gap(&s->v[i],to)!=JP_UNSET) target=true;
+        if (!target && jp_access(s,i,to,&tail,&last,NULL)!=JP_UNSET) target=true;
     }
     if (!target || !q->used) return -CZ_ENOENT;
-    unsigned best=JP_UNSET,score=JP_UNSET,visits=0;
+    unsigned best=JP_UNSET,score=direct.score,visits=0;
     while (q->used) {
         unsigned id=jp_pop(q);
         jp_node_t *v=s->v+id;
         jp_visit_t *state=q->visit+id;
         if (state->estimate>=score) break;
-        unsigned gap=jp_gap(v,to);
+        unsigned gap=jp_access(s,id,to,&tail,&last,NULL);
         if (gap!=JP_UNSET && state->cost+gap<score) {
             best=id;
             score=state->cost+gap;
@@ -286,19 +350,31 @@ static int jp_astar(jp_graph_t *s,jp_queue_t *q,cz_map_point_t from,cz_map_point
             if (d<q->visit[dest].cost && d<100000000) jp_insert(q,dest,id,d,w,to);
         }
     }
-    if (best==JP_UNSET) return -CZ_EHOSTUNREACH;
+    if (best==JP_UNSET) {
+        if (direct.score==JP_UNSET) return -CZ_EHOSTUNREACH;
+        if (cap<2) return -CZ_ENOSPC;
+        path[0]=direct.a;
+        path[1]=direct.b;
+        *metres=(int)((direct.cm+50)/100);
+        return 2;
+    }
     int n=1;
     unsigned start=best;
     while (q->visit[start].parent!=JP_UNSET) {
         if (++n>cap) return -CZ_ENOSPC;
         start=q->visit[start].parent;
     }
-    *metres=(int)((q->visit[best].cost-q->visit[start].cost+50)/100);
+    jp_access(s,start,from,&head,&first,NULL);
+    jp_access(s,best,to,&tail,&last,NULL);
+    if (n+(first!=0)+(last!=0)>cap) return -CZ_ENOSPC;
+    if (first) *path++=head;
+    if (last) path[n]=tail;
+    *metres=(int)((q->visit[best].cost-q->visit[start].cost+first+last+50)/100);
     for (int i=n;i;i--) {
         path[i-1]=(cz_map_point_t){s->v[best].x,s->v[best].y};
         best=q->visit[best].parent;
     }
-    return n;
+    return n+(first!=0)+(last!=0);
 }
 
 static int jp_prepare(const jp_source_t *sources,int count)
