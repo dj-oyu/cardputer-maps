@@ -10,7 +10,15 @@ const cz_jp_cell_t *cz_jp_extended(int lat,int lon) { return cz_jp_load(lat,lon)
 const cz_jp_cell_t *cz_jp_corridor(int lat,int lon,cz_map_point_t a,cz_map_point_t b)
 { (void)a; (void)b; return cz_jp_load(lat,lon); }
 const cz_jp_cell_t *cz_jp_first(int lat,int lon) { return cz_jp_load(lat,lon); }
-static unsigned searches;
+static unsigned searches, requests;
+static int ahead_lat,ahead_lon;
+void cz_map_japan_ahead(int lat,int lon)
+{
+    if (!lat && !lon) return;
+    requests++;
+    ahead_lat=lat;
+    ahead_lon=lon;
+}
 int cz_jp_long(int lat,int lon,cz_map_point_t from,cz_map_point_t to,cz_map_point_t *p,int cap,int *metres)
 {
     (void)lat; (void)lon;
@@ -124,5 +132,38 @@ int main(void)
         assert(searches==(i==2?2u:1u));
     }
     assert(path[0].north==nav.position.north && path[1].east==3000);
-    puts("Maps follow, pan, failed mount, loss, return and reroute passed");
+    /* The mock national grid ends at +741 m east and +599 m north.
+     * Follow a turn to the north despite an eastbound compass course. */
+    assert(!requests);
+    nav.position=(cz_map_point_t){700,500};
+    path[0]=(cz_map_point_t){710,500};
+    path[1]=(cz_map_point_t){710,780};
+    nav.gnss.course_valid=true;
+    nav.gnss.course_deg=90;
+    nav.gnss.speed_dkph=42;
+    follow_ahead(nav.position,false);
+    int y,x;
+    assert(atlas_point((cz_map_point_t){710,603},&y,&x));
+    assert(requests==1 && ahead_lat==y && ahead_lon==x);
+    routing=false;
+    nav.follow=false;
+    follow_ahead(nav.position,false);
+    nav.follow=true;
+    nav.gnss.hdop10=51;
+    follow_ahead(nav.position,false);
+    assert(requests==1);
+    nav.gnss.hdop10=10;
+    apply_fix(CAP_INSIDE,nav.gnss,nav.position);
+    assert(atlas_point((cz_map_point_t){745,500},&y,&x));
+    assert(requests==2 && ahead_lat==y && ahead_lon==x);
+    nav.gnss.course_valid=false;
+    sample=nav.gnss;
+    sample.last_ms+=1000;
+    apply_fix(CAP_INSIDE,sample,(cz_map_point_t){700,503});
+    assert(atlas_point((cz_map_point_t){700,603},&y,&x));
+    assert(requests==3 && ahead_lat==y && ahead_lon==x);
+    sample.last_ms+=4000;
+    apply_fix(CAP_INSIDE,sample,(cz_map_point_t){703,503});
+    assert(requests==3);
+    puts("Maps follow, pan, failed mount, loss, return, reroute and lookahead passed");
 }

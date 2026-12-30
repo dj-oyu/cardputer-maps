@@ -189,16 +189,81 @@ static void reset_view(void)
 
 static void stop_receiver(void)
 {
+    cz_map_japan_ahead(0,0);
     cap_gnss_close();
     receiving=false;
     if (cap_power_error()) cz_ui_toast("Cap restore failed",1500);
     reset_view();
 }
 
+static bool atlas_point(cz_map_point_t point, int *lat, int *lon);
+
+/* Look for the first exit, not the cell containing the final destination.
+ * Aim just across the edge so the incoming view is the first to be decoded. */
+static bool ahead_edge(const cz_map_grid_t *g, cz_map_point_t p,
+                       double dx, double dy, double *left)
+{
+    double len=hypot(dx,dy);
+    if (!len) return false;
+    double f=1;
+    if (p.east+dx>g->east) f=(g->east-p.east)/dx;
+    if (p.east+dx<g->west) f=(g->west-p.east)/dx;
+    if (p.north+dy>g->north) f=CZ_MIN(f,(g->north-p.north)/dy);
+    if (p.north+dy<g->south) f=CZ_MIN(f,(g->south-p.north)/dy);
+    if (len*f>*left) return true;
+    *left-=len;
+    if (f>=1) return false;
+    double t=CZ_MIN(1.,f+4/len);
+    cz_map_point_t entry={p.east+(int)round(t*dx),p.north+(int)round(t*dy)};
+    int lat,lon;
+    if (atlas_point(entry,&lat,&lon)) cz_map_japan_ahead(lat,lon);
+    return true;
+}
+
+static void follow_ahead(cz_map_point_t previous, bool continuous)
+{
+    if (!receiving || !national_view()) return;
+    if (!nav.follow || !nav.gnss.valid || nav.gnss.hdop10>50) {
+        cz_map_japan_ahead(0,0);
+        return;
+    }
+    const cz_map_grid_t *g=cz_map_grid(cz_map_pack_active());
+    if (!g) return;
+    cz_map_point_t p=nav.position;
+    bool walk=routing && nav.pinned && path_count>0;
+    double left=walk ? 512 : 180;
+    if (p.east-g->west>left && g->east-p.east>left &&
+        p.north-g->south>left && g->north-p.north>left) return;
+    if (walk) {
+        for (int i=0;i<path_count;i++) {
+            if (ahead_edge(g,p,path[i].east-p.east,path[i].north-p.north,&left)) return;
+            p=path[i];
+        }
+        return;
+    }
+    double dx,dy;
+    if (nav.gnss.course_valid && nav.gnss.speed_dkph>=10) {
+        double rad=nav.gnss.course_deg*(3.141592653589793/180);
+        dx=sin(rad);
+        dy=cos(rad);
+    } else if (continuous && !nav.gnss.course_valid) {
+        dx=p.east-previous.east;
+        dy=p.north-previous.north;
+        double len=hypot(dx,dy);
+        if (len<2) return;
+        dx/=len;
+        dy/=len;
+    } else return;
+    ahead_edge(g,p,dx*left,dy*left,&left);
+}
+
 /* The receiver and simulated journeys share the entire navigation update. */
 static bool apply_fix(unsigned state, cz_map_gnss_t fix, cz_map_point_t pos)
 {
     int current=cz_map_pack_active();
+    bool continuous=state==CAP_INSIDE && fix_state==CAP_INSIDE && nav.gnss.valid &&
+                    nav.gnss.hdop10<=50 && fix.last_ms>nav.gnss.last_ms &&
+                    fix.last_ms-nav.gnss.last_ms<3000;
     if (state==CAP_NO_DEVICE) {
         stop_receiver();
         cz_ui_toast("No GNSS reports / GPS off",1800);
@@ -235,6 +300,7 @@ static bool apply_fix(unsigned state, cz_map_gnss_t fix, cz_map_point_t pos)
     nav.gnss=fix;
     fix_state=state;
     if (state==CAP_INSIDE) {
+        cz_map_point_t previous=nav.position;
         bool moved=pos.east!=nav.position.east || pos.north!=nav.position.north;
         nav.position=pos;
         if (nav.follow) nav.center=pos;
@@ -243,8 +309,10 @@ static bool apply_fix(unsigned state, cz_map_gnss_t fix, cz_map_point_t pos)
             route_to_pin();
             changed=true;
         }
+        follow_ahead(previous,continuous);
         return changed || moved;
     }
+    cz_map_japan_ahead(0,0);
     cz_walk_lost(&walker);
     return changed;
 }

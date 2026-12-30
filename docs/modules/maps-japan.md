@@ -93,7 +93,7 @@ is capped at 16 MiB per cell and 80 MiB per active view. The session cache
 retains up to 24 cells and 96 MiB including metadata and in-flight output.
 The national index, view-local records and temporary compressed input are
 separate. Mounted cells stay pinned. Unpinned cells are evicted in order
-of last use. Each remount builds its own translated indices and bounds.
+of last use, preferring to retain the next walking cell when possible. Each remount builds its own translated indices and bounds.
 
 Within 900 m of an approaching boundary the map uses the world-space
 pan or fix delta to queue the next strip of three cells (five diagonally).
@@ -106,6 +106,19 @@ cores or yield on core 0 when other threads need to run. Turning
 replaces queued requests. A matching foreground read joins an active
 decode. A failed prefetch never publishes partial data. Closing Maps
 joins the worker before freeing the cache and the index.
+While following a GNSS fix, Maps also checks the next 512 m of the
+remaining walk for the first exit from the current grid. Without a walk it
+looks up to 180 m along a moving RMC course or the displacement between
+recent fixes. The hint identifies a point just over the boundary. The
+foreground looks up the immutable catalogue row in RAM. A separate queue
+on the existing worker services that cell before edge and corner neighbours
+and ordinary camera predictions. Panning, signal loss or poor accuracy
+cancels queued navigation work on the next fix update. An in-flight decode
+can finish into the cache. The target remains evictable under pressure.
+A national ZIP to ZIP switch retains the GL layer and replaces only the
+stream and its translated index. National walks use their own graph rather
+than the legacy preview graph.
+
 No extracted files are written. A standalone SDK without the OS inflater
 can load only the uncompressed format.
 

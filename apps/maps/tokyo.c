@@ -72,7 +72,7 @@ static bool open_pack(int i)
     }
     active=i;
     gpu_roads=true;
-    load(&graph,cz_map_optional("graph.bin","/sd/maps/graph.bin"),false);
+    if (i!=NATIONAL) load(&graph,cz_map_optional("graph.bin","/sd/maps/graph.bin"),false);
     return true;
 }
 
@@ -99,7 +99,10 @@ bool cz_map_japan_open(int lat, int lon, cz_map_point_t *point)
     int previous=active;
     city_pack_t old=packs[NATIONAL];
     u32 mask=jp_mask;
-    cz_map_close_city();
+    /* Neighbouring national cells share the GL layer and do not own a
+     * local graph or a replay. Release only the previous frame's map data. */
+    if (previous==NATIONAL && jp_zip) close_stream();
+    else cz_map_close_city();
     packs[NATIONAL]=candidate;
     jp_mask=r32(r+28);
     if (open_pack(NATIONAL)) return true;
@@ -107,6 +110,16 @@ bool cz_map_japan_open(int lat, int lon, cz_map_point_t *point)
     jp_mask=mask;
     if (previous<0 || !open_pack(previous)) cz_map_open_city();
     return false;
+}
+
+void cz_map_japan_ahead(int lat, int lon)
+{
+    if (active!=NATIONAL || !jp_zip || !jp_index) return;
+    if (!lat && !lon) { zip_ahead(NULL); return; }
+    if (lat<190000000 || lat>470000000 || lon<1200000000 || lon>1550000000) return;
+    int x=lon/250000, y=lat/250000;
+    if (x==pack->grid.lon_e7/250000 && y==pack->grid.lat_e7/250000) return;
+    zip_ahead(jp_find(x,y));
 }
 
 bool cz_map_japan_follow(int lat, int lon, cz_map_point_t *point, cz_map_point_t *pin,

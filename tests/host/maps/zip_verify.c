@@ -215,6 +215,44 @@ static void check_warm(void)
     zip_clear();
 }
 
+static void check_route(void)
+{
+    /* Replan while the queued camera job is asleep. A target outside
+     * its mask must not index the camera bitmap or become lower priority. */
+    const u8 *target=jp_find(CX+3,CY+3);
+    block_decode=true;
+    zip_warm(CX,CY);
+    zip_ahead(jp_find(CX-3,CY-3));
+    zip_ahead(target);
+    zip_predict(CX,CY,-1,0);
+    zip_prioritize(jp_find(CX-1,CY));
+    assert(zip_jobs.urgent==9);
+    while (!in_decode) pthread_cond_wait(&progress,&cpu);
+    assert(inflight==target);
+    block_decode=false;
+    pthread_cond_signal(&worker_cv);
+    drain();
+    assert(!zip_jobs.urgent && zip_keep==zip_find(target));
+    assert(!zip_cached(jp_find(CX-3,CY-3)));
+    for (int i=2;i<=4;i++) for (int j=2;j<=4;j++)
+        assert(zip_cached(jp_find(CX+i,CY+j)));
+
+    /* A full LRU should still hand the target to the next mount without
+     * another decode. A zero camera cancels all speculative work. */
+    for (int i=0;i<ZIP_SLOTS+1;i++) zip_prefetch(rows[i]);
+    assert(zip_cached(target));
+    zip_ahead(jp_find(CX-3,CY+3));
+    assert(zip_jobs.urgent);
+    zip_predict(0,0,0,0);
+    assert(!zip_jobs.urgent && !zip_jobs.target && !zip_keep);
+    unsigned before=decoded;
+    u8 *payload;
+    assert(zip_acquire(target,&payload) && decoded==before);
+    zip_release(payload);
+    zip_stop();
+    zip_clear();
+}
+
 static void check_limits(void)
 {
     u8 *pins[6]={0};
@@ -226,8 +264,11 @@ static void check_limits(void)
     for (unsigned i=0;i<6;i++) put(rows[i]+16,16u*1024*1024);
     for (unsigned i=0;i<5;i++) assert(zip_acquire(rows[i],&pins[i]));
     assert(!zip_acquire(rows[5],&pins[5]) && !pins[5]);
+    /* Route preference must yield to a demand read at the RAM limit. */
+    zip_keep=zip_find(rows[0]);
     zip_release(pins[0]);
     assert(zip_acquire(rows[5],&pins[5]) && !zip_cached(rows[0]));
+    assert(!zip_keep);
     for (unsigned i=1;i<6;i++) {
         assert(zip_cached(rows[i]) && pins[i][0]==i);
         zip_release(pins[i]);
@@ -284,6 +325,7 @@ int main(void)
     check_direction(0,1,3);
     check_direction(1,-1,5);
     check_warm();
+    check_route();
     check_limits();
     check_race(false);
     check_race(true);

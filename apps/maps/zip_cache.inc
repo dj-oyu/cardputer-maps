@@ -11,6 +11,9 @@ typedef struct {
 } zip_entry_t;
 
 static zip_entry_t zip_entries[ZIP_SLOTS];
+/* Prefer other eviction victims over the next route cell. This is not
+ * an ownership pin: a demand read may still reclaim the last free slot. */
+static zip_entry_t *zip_keep;
 static unsigned zip_used;
 static u64 zip_clock;
 static struct {
@@ -35,6 +38,7 @@ static bool zip_cached(const u8 *r)
 
 static void zip_drop(zip_entry_t *e)
 {
+    if (e==zip_keep) zip_keep=NULL;
     zip_used-=e->bytes;
     cz_free(e->meta);
     memset(e,0,sizeof *e);
@@ -57,7 +61,8 @@ static zip_entry_t *zip_reserve(unsigned bytes)
         for (unsigned i=0; i<ZIP_SLOTS; i++) {
             zip_entry_t *e=&zip_entries[i];
             if (!e->bytes) slot=e;
-            else if (!e->pins && (!oldest || e->stamp<oldest->stamp)) oldest=e;
+            else if (!e->pins && (!oldest || oldest==zip_keep ||
+                     (e!=zip_keep && e->stamp<oldest->stamp))) oldest=e;
         }
         if (slot && bytes<=ZIP_LIMIT-zip_used) {
             slot->meta=cz_malloc(bytes);
