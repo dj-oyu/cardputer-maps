@@ -48,7 +48,7 @@ status bar. The title shows the pack and metres per pixel. The UI is in English.
   the map centre. A route from your current position requires a fix.
 * In **MAP** mode, **R** sets the walking start at the crosshair. The
   mint marker identifies that start. **S** selects a destination or **W**
-  sets one at the crosshair. **B** manages bookmarks kept separately for
+  sets one at the crosshair. **B** shares bookmarks across the national map. Local packs keep separate lists for
   each pack ID. Keep the same origin when updating that ID. Simulation
   controls are disabled during live reception and offline planning.
 
@@ -58,7 +58,15 @@ status bar. The title shows the pack and metres per pixel. The UI is in English.
   In Sapporo, **A** sets the start at the crosshair. **W** sets or clears
   a destination and **D** fits the walk. The default start is the station.
   **Enter** returns to the local view, **Esc** restores the previous local view.
-* **B** opens the active city’s bookmarks. **Y** remains an alias.
+* **B** opens the active city’s bookmarks. **Y** remains an alias on city packs.
+  On the national map, **B** shares up to 24 entries across all cells.
+  **A** saves the pin or crosshair with a name or decimal coordinates.
+  **Enter** loads the destination cell and pins the location. **Y** opens
+  the old cell-local list. To copy a previous entry, select it there,
+  then press **B**, **A**, Enter. The original entry stays in place.
+  The shared file `/sd/maps/japan.fav` starts with `JPF1`, followed by
+  40-byte entries (little-endian 32-bit latitude and longitude in E7,
+  then a 32-byte NUL-terminated name). It survives map data replacement.
   Use Up/Down and Enter to jump to a saved point. **A** adds the pin or
   map centre. Type a name or address, or submit an empty name for the
   exact POI address, pin label or local coordinates, in that order. **D** or Delete requests confirmation

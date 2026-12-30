@@ -84,7 +84,15 @@ Blank areas inside a valid pack do not imply damage.
 
 ## Saved places
 
-B (or Y) lists up to 24 named coordinates per city from `/sd/maps/tokyo.fav`
+On the nationwide map B opens the shared list in `/sd/maps/japan.fav`.
+JPF1 is four magic bytes followed by zero to 24 records of 40 bytes each.
+Each record contains latitude and longitude in signed little-endian E7
+and a NUL-terminated 32-byte name. The map projects a saved location into
+its destination cell before setting the pin. A failed lookup leaves the
+previous pin and name intact. Y opens the old LOC1 list for the current
+cell. Neither list is part of a ZIP shard or the Japan index.
+
+On the original city maps B (or Y) lists up to 24 named coordinates per city from `/sd/maps/tokyo.fav`
 or `/sd/maps/sapporo.fav`. A file starts with TYO1 or SAP1 and holds
 36-byte records (little-endian i16 east and north, 32-byte NUL-terminated
 name). The app validates the file before editing, writes a sibling temporary

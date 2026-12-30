@@ -39,3 +39,7 @@ build/maps-host/zip_verify
 
 ${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -Iinclude -Iapps/maps tests/host/maps/zip_view_verify.c apps/maps/view.c -lm -o build/maps-host/zip_view_verify
 build/maps-host/zip_view_verify
+
+${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter -fsanitize=address,undefined \
+    -Iinclude -Iapps/maps tests/host/maps/bookmark_verify.c apps/maps/saved.c -o build/maps-host/bookmark_verify
+build/maps-host/bookmark_verify

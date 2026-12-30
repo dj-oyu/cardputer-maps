@@ -41,7 +41,7 @@ Roads and buildings use GL by default. **3** toggles buildings.
 The local map fills 320 × 158 pixels below the OS title and scale.
 **I/O** zoom from 0.25 to 2,000 m/px, using the offline atlas above 8 m/px. With the national index installed, pan across Japan and zoom in at the destination.
 Select a search result with **S** and **Enter** to see its name and distance on the right.
-**B** lists bookmarks. Use A to add, D to delete and Enter to jump.
+**B** lists bookmarks. Use A to add, D to delete and Enter to jump. The national map shares one list across Japan. **Y** opens the old list for the current cell.
 **W** clears the pin. **Q/E** rotate by 15°, **0** resets
 north up and **U** toggles course up. **Tab** toggles the HUD.
 Press **H** for controls and **H** or **Esc** to close them.

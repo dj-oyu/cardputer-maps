@@ -227,7 +227,7 @@ static bool japan_at(int lat, int lon, int scale)
 
 /* Invert the tangent plane used by cz_map_wide_draw, including the
  * fixed scales of legacy packs. Never extrapolate Zone IX across Japan. */
-static bool atlas_center(int *lat, int *lon)
+static bool atlas_point(cz_map_point_t point, int *lat, int *lon)
 {
     const cz_map_grid_t *g=cz_map_grid(cz_map_pack_active());
     if (!g && cz_map_tokyo()) g=&cap_tokyo_grid;
@@ -235,12 +235,42 @@ static bool atlas_center(int *lat, int *lon)
     int dx=g->dx ? g->dx : (int)round(111320*cos(g->lat_e7*(3.141592653589793/1800000000.0)));
     int dy=g->dy ? g->dy : 110940;
     if (dx<10000 || dy<10000) return false;
-    double y=g->lat_e7+nav.center.north*1e7/dy;
-    double x=g->lon_e7+nav.center.east*1e7/dx;
+    double y=g->lat_e7+point.north*1e7/dy;
+    double x=g->lon_e7+point.east*1e7/dx;
     if (y<190000000 || y>470000000 || x<1200000000 || x>1550000000) return false;
     *lat=(int)round(y);
     *lon=(int)round(x);
     return true;
+}
+
+static bool atlas_center(int *lat, int *lon)
+{
+    return atlas_point(nav.center,lat,lon);
+}
+
+/* The national slot is outside the list of installed local packs. */
+static bool national_view(void)
+{
+    return cz_map_pack_active()>=cz_map_pack_count();
+}
+
+static void japan_bookmarks(cz_map_point_t save)
+{
+    cz_map_bookmark_t geo={0}, target;
+    char label[sizeof pin_name];
+    snprintf(label,sizeof label,"%s",pin_name);
+    /* Outside Japan we can still open the list and jump back. */
+    atlas_point(save,&geo.lat_e7,&geo.lon_e7);
+    if (!cz_map_saved_japan(nav.pinned,geo,&target,label,sizeof label)) return;
+    int scale=nav.mpp>8 ? 2 : nav.mpp;
+    int angle=bearing;
+    if (!japan_at(target.lat_e7,target.lon_e7,scale)) {
+        cz_ui_toast("No data here",1300);
+        return;
+    }
+    bearing=angle;
+    snprintf(pin_name,sizeof pin_name,"%s",label);
+    destination(nav.center);
 }
 
 static bool japan_pan(int scale)
@@ -522,7 +552,8 @@ static void help(void)
         "0       North up   U      Course up",
         "3       Buildings  Tab    HUD",
         "S       Find       V      Search mode",
-        "W       Pin/clear  B      Bookmarks",
+        national_view() ? "W Pin/clear  B Japan bookmarks  Y Local" :
+                          "W       Pin/clear  B      Bookmarks",
         "D       Walk/line  L      Steps",
         "A       Packs      M      Regions",
         sim ? "Space   Play/pause  T Speed  N Step" :
@@ -763,6 +794,10 @@ wait_for_input:
             timer = 0;
             cz_map_point_t pin;
             cz_map_point_t save=nav.pinned ? nav.pin : nav.center;
+            if (key==CZ_KEY_B && national_view()) {
+                japan_bookmarks(save);
+                break;
+            }
             if (cz_map_saved_named(false,nav.pinned,save,
                                    &pin,pin_name,sizeof pin_name)) {
                 destination(pin);
