@@ -109,6 +109,34 @@ bool cz_map_japan_open(int lat, int lon, cz_map_point_t *point)
     return false;
 }
 
+bool cz_map_japan_follow(int lat, int lon, cz_map_point_t *point, cz_map_point_t *pin,
+                         cz_map_point_t *path, int count)
+{
+    if (active!=NATIONAL || !point || (count>0 && !path)) return false;
+    /* The national slot is overwritten on mount. Keep the old origin by
+     * value, and leave all caller coordinates intact on a missing cell. */
+    const cz_map_grid_t old=pack->grid;
+    cz_map_point_t fix;
+    if (!cz_map_japan_open(lat,lon,&fix)) return false;
+    *point=fix;
+    const cz_map_grid_t *g=&pack->grid;
+    if (old.lat_e7==g->lat_e7 && old.lon_e7==g->lon_e7) return true;
+    if (!pin && count<=0) return true;
+    /* National cells use a local tangent plane. A north/south crossing
+     * changes the east scale as well as the origin. */
+    const double rad=3.141592653589793/1800000000.0;
+    double dx=111320*cos(g->lat_e7*rad);
+    double ratio=dx/(111320*cos(old.lat_e7*rad));
+    double east=(old.lon_e7-g->lon_e7)*dx/1e7;
+    double north=(old.lat_e7-g->lat_e7)*.011094;
+    for (int i=pin ? -1 : 0;i<count || i<0;i++) {
+        cz_map_point_t *p=i<0 ? pin : &path[i];
+        p->east=(int)round(p->east*ratio+east);
+        p->north=(int)round(p->north+north);
+    }
+    return true;
+}
+
 bool cz_map_switch_pack(int i)
 {
     if (i<0 || i>=pack_count) return false;

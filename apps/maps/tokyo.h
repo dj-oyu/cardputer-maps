@@ -13,6 +13,10 @@ bool cz_map_has_buildings(void);
 bool cz_map_japan_available(void);
 bool cz_map_japan_contains(int lat, int lon);
 bool cz_map_japan_open(int lat, int lon, cz_map_point_t *point);
+/* Change national cells without losing a walking route. On success point
+ * is the new fix and pin (if set) and path use the new grid origin. */
+bool cz_map_japan_follow(int lat, int lon, cz_map_point_t *point, cz_map_point_t *pin,
+                         cz_map_point_t *path, int count);
 void cz_map_japan_close(void);
 void cz_map_after_present(void);
 const char *cz_map_japan_area(void);

@@ -15,6 +15,8 @@
 #include "places.h"
 #include "regions.h"
 #include "cap_gnss.h"
+#include "follow_route.h"
+static cz_walk_follow_t walker;
 static bool receiving;
 static unsigned fix_state;
 
@@ -111,6 +113,9 @@ static void destination(cz_map_point_t pin)
     nav.pinned = true;
     routing = can_walk();
     route_to_pin();
+    walker=(cz_walk_follow_t){0};
+    if (receiving && live_position() && routing)
+        cz_walk_begin(&walker,nav.position,nav.pin,nav.gnss.last_ms);
 }
 
 static cz_map_point_t local_center(cz_map_point_t p);
@@ -164,6 +169,7 @@ static bool live_position(void)
 
 static void reset_view(void)
 {
+    walker=(cz_walk_follow_t){0};
     fixed_start=false;
     pin_name[0]=0;
     cz_map_trip_clear();
@@ -189,19 +195,24 @@ static void stop_receiver(void)
     reset_view();
 }
 
-static bool read_fix(void)
+/* The receiver and simulated journeys share the entire navigation update. */
+static bool apply_fix(unsigned state, cz_map_gnss_t fix, cz_map_point_t pos)
 {
     int current=cz_map_pack_active();
-    const cz_map_grid_t *grid=cz_map_grid(current);
-    cz_map_point_t pos=nav.position;
-    cz_map_gnss_t fix;
-    unsigned state=cap_gnss_read(&fix,&pos,grid ? grid : &cap_tokyo_grid);
     if (state==CAP_NO_DEVICE) {
         stop_receiver();
         cz_ui_toast("No GNSS reports / GPS off",1800);
         return true;
     }
-    if (state==CAP_OUTSIDE && nav.follow) {
+    if (state==CAP_OUTSIDE && nav.follow && national_view() && fix.hdop10<=50 &&
+        cz_map_japan_follow(fix.lat_e7,fix.lon_e7,&pos,nav.pinned?&nav.pin:NULL,path,path_count)) {
+        state=CAP_INSIDE;
+        if (routing && nav.pinned && walker.active) {
+            walker.pin=nav.pin;
+            walker.joined=true; /* The old start is in a different grid. */
+        }
+    }
+    if (state==CAP_OUTSIDE && nav.follow && !nav.pinned && fix.hdop10<=50) {
         for (int i=0; i<cz_map_pack_count(); ++i) {
             if (i==current || !cz_map_grid_project(cz_map_grid(i),fix.lat_e7,fix.lon_e7,&pos)) continue;
             if (!cz_map_switch_pack(i)) continue;
@@ -211,7 +222,7 @@ static bool read_fix(void)
             break;
         }
     }
-    if (state==CAP_OUTSIDE && nav.follow &&
+    if (state==CAP_OUTSIDE && nav.follow && !nav.pinned && fix.hdop10<=50 &&
         cz_map_japan_open(fix.lat_e7,fix.lon_e7,&pos)) {
         reset_view();
         available=buildings=true;
@@ -227,11 +238,24 @@ static bool read_fix(void)
         bool moved=pos.east!=nav.position.east || pos.north!=nav.position.north;
         nav.position=pos;
         if (nav.follow) nav.center=pos;
-        if (moved || changed) route_to_pin();
+        if (routing && nav.pinned &&
+            cz_walk_update(&walker,pos,nav.pin,path,&path_count,&distance_m,&fix)) {
+            route_to_pin();
+            changed=true;
+        }
         return changed || moved;
     }
-    path_count=0;
+    cz_walk_lost(&walker);
     return changed;
+}
+
+static bool read_fix(void)
+{
+    const cz_map_grid_t *grid=cz_map_grid(cz_map_pack_active());
+    cz_map_point_t pos=nav.position;
+    cz_map_gnss_t fix;
+    unsigned state=cap_gnss_read(&fix,&pos,grid ? grid : &cap_tokyo_grid);
+    return apply_fix(state,fix,pos);
 }
 
 static void step(unsigned seconds)
@@ -317,7 +341,7 @@ static void japan_bookmarks(cz_map_point_t save)
     /* Outside Japan we can still open the list and jump back. */
     atlas_point(save,&geo.lat_e7,&geo.lon_e7);
     if (!cz_map_saved_japan(nav.pinned,geo,&target,label,sizeof label)) return;
-    if (fixed_start && !receiving) {
+    if ((fixed_start && !receiving) || (receiving && live_position())) {
         const cz_map_grid_t *g=cz_map_grid(cz_map_pack_active());
         if (g) {
             double dx=111320*cos(g->lat_e7*(3.141592653589793/1800000000.0));
@@ -831,7 +855,16 @@ wait_for_input:
             } else if (cap_gnss_open()) {
                 receiving=true;
                 fix_state=CAP_NO_FIX;
-                reset_view();
+                /* Keep the destination and the current map while waiting for
+                 * the first fix. A simulated start must not drive guidance. */
+                fixed_start=false;
+                cz_map_trip_clear();
+                nav.gnss=(cz_map_gnss_t){0};
+                nav.second=0;
+                nav.muted=false;
+                nav.follow=true;
+                path_count=0;
+                walker=(cz_walk_follow_t){0};
             } else {
                 cz_ui_toast("5V Ext busy or write failed",1400);
                 continue;
@@ -997,6 +1030,8 @@ wait_for_input:
             else {
                 routing = !routing;
                 route_to_pin();
+                if (receiving && routing && live_position())
+                    cz_walk_begin(&walker,nav.position,nav.pin,nav.gnss.last_ms);
             }
             break;
         case CZ_KEY_3:
@@ -1025,6 +1060,10 @@ wait_for_input:
             break;
         case CZ_KEY_ENTER:
             nav.follow=true;
+            if (receiving && !live_position()) {
+                read_fix();
+                if (!live_position()) break;
+            }
             nav.center=nav.position;
             if (national_view() && outside_pack() && nav.mpp<=8 && nav.pinned)
                 japan_pan(nav.mpp);

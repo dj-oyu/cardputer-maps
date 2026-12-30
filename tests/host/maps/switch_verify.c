@@ -10,8 +10,16 @@ const cz_jp_cell_t *cz_jp_extended(int lat,int lon) { return cz_jp_load(lat,lon)
 const cz_jp_cell_t *cz_jp_corridor(int lat,int lon,cz_map_point_t a,cz_map_point_t b)
 { (void)a; (void)b; return cz_jp_load(lat,lon); }
 const cz_jp_cell_t *cz_jp_first(int lat,int lon) { return cz_jp_load(lat,lon); }
+static unsigned searches;
 int cz_jp_long(int lat,int lon,cz_map_point_t from,cz_map_point_t to,cz_map_point_t *p,int cap,int *metres)
-{ (void)lat; (void)lon; (void)from; (void)to; (void)p; (void)cap; (void)metres; return -1; }
+{
+    (void)lat; (void)lon;
+    assert(cap>=2);
+    searches++;
+    p[0]=from; p[1]=to;
+    *metres=(int)round(hypot(to.east-from.east,to.north-from.north));
+    return 2;
+}
 int cz_jp_walk(const cz_jp_cell_t *cell,cz_map_point_t a,cz_map_point_t b,cz_map_point_t *out,int cap,int *m)
 { (void)cell; (void)a; (void)b; (void)out; (void)cap; (void)m; return -1; }
 static int current;
@@ -28,6 +36,8 @@ bool cz_map_switch_pack(int i)
 }
 bool cz_map_japan_open(int lat,int lon,cz_map_point_t *p)
 { (void)lat; (void)lon; (void)p; return false; }
+bool cz_map_japan_follow(int lat,int lon,cz_map_point_t *p,cz_map_point_t *pin,cz_map_point_t *points,int count)
+{ (void)pin; (void)points; (void)count; return cz_map_japan_open(lat,lon,p); }
 bool cz_map_region_active(void) { return false; }
 void cz_ui_toast(const char *s,int t) { (void)s; (void)t; }
 bool cap_power_error(void) { return false; }
@@ -87,5 +97,32 @@ int main(void)
     assert(atlas_center(&lat,&lon) && lat==420686000 && lon==1403509000);
     nav.center.north=2000000;
     assert(!atlas_center(&lat,&lon));
-    puts("Maps follow, pan, failed mount, loss and return passed");
+    current=2; /* National slot */
+    reset_view();
+    routing=nav.pinned=true;
+    nav.pin=(cz_map_point_t){3000,0};
+    sample=(cz_map_gnss_t){.lat_e7=430686000,.lon_e7=1413509000,.valid=true,.last_ms=1000};
+    read_fix();
+    assert(searches==1 && path_count==2 && distance_m==3000);
+    sample.lon_e7+=1200;
+    sample.last_ms+=1000;
+    read_fix();
+    assert(searches==1 && distance_m<3000 && nav.center.east==nav.position.east);
+    sample.lat_e7+=6000;
+    for (int i=0;i<2;i++) {
+        sample.last_ms+=1000;
+        read_fix();
+        assert(searches==1);
+    }
+    sample.valid=false;
+    read_fix();
+    assert(path_count==2 && nav.pinned && !walker.outside);
+    sample.valid=true;
+    for (int i=0;i<3;i++) {
+        sample.last_ms+=1000;
+        read_fix();
+        assert(searches==(i==2?2u:1u));
+    }
+    assert(path[0].north==nav.position.north && path[1].east==3000);
+    puts("Maps follow, pan, failed mount, loss, return and reroute passed");
 }

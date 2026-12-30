@@ -46,6 +46,15 @@ status bar. The title shows the pack and metres per pixel. The UI is in English.
   stays open. Use **S** for places and **D** for a walk if the pack includes
   the corresponding files. While waiting for a fix the search origin is
   the map centre. A route from your current position requires a fix.
+* With GPS on, select a walking destination and press **Enter** to follow
+  your position after viewing the overview. Manual panning pauses centring.
+  The national map carries your pin and route across cells. Clear the pin
+  before changing between separate local packs.
+  Within 20 m of the route, Maps updates the remaining walk. More than 30 m
+  away for three successive readings triggers a new search. A lost fix or
+  HDOP above 5 resets that count. Failed searches retry after 10 seconds.
+  Unmapped gaps near the start or destination are not walking directions.
+  Check signs at crossings, parallel paths and different floors.
 * In **MAP** mode, **R** sets the walking start at the crosshair. The
   mint marker identifies that start. **S** selects a destination or **W**
   sets one at the crosshair. **B** shares bookmarks across the national map. Local packs keep separate lists for
