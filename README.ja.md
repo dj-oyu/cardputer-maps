@@ -67,3 +67,5 @@ python3 -B tools/maps/fetch.py --japan
 
 ### 全国地図での周辺検索
 [追加データ](docs/modules/maps-japan.md#nearby-search-and-walking)を入れた地域では、全国地図の隣接区画を含めて **S** から施設検索、**L** から徒歩経路の手順表示ができます。探索範囲は周辺に限られます。
+
+全国地図で区画をまたぐ市街地の徒歩探索に対応しました。**R** で出発地を指定し、**O** で縮小して移動した後、目的地で **W** を押します。[操作方法](docs/USAGE.md#walking-across-map-cells)

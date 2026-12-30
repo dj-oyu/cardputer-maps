@@ -1,4 +1,4 @@
-name: Regional walking data
+name: Japan walking data
 on:
   workflow_dispatch:
   push:
@@ -11,8 +11,9 @@ jobs:
     timeout-minutes: 340
     strategy:
       fail-fast: false
+      max-parallel: 5
       matrix:
-        area: [hokkaido, kanto]
+        area: [kanto, hokkaido, kansai, chubu, kyushu, tohoku, chugoku, shikoku]
     steps:
       - uses: actions/checkout@v6
         with:

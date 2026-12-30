@@ -124,7 +124,17 @@ Use **D** to toggle routing and **L** to inspect steps. **Direct** measures a st
 **Path** covers only connected paths between nearby mapped nodes. **Gaps** adds up
 the two straight-line offsets to those nodes. Check access at both ends yourself.
 Station interiors and underground connections can be missing, so even nearby
-destinations can have long detours. With JWA2, search and routing use up to nine adjacent cells.
+destinations can have long detours. With JWA2, nearby search covers up to nine adjacent cells.
 **Nearby (partial)** indicates missing or skipped data. **Detour** indicates
 a long route relative to the direct distance. JWA1 covers only the active
 cell and its overlap. The map remains usable without these files.
+
+### Walking across map cells
+
+In Japan planning mode, clear an old pin with **W**, place the crosshair at
+your start and press **R**. Zoom out with **O**, pan to your destination and
+press **W** to plan a walk. Use **L** to inspect turns. Select a turn to see
+the detail map there. A saved bookmark within range can also be selected
+after setting the start. **Walk limit** means the bounded search or output
+limit was reached. Try a closer destination. The app supports city walks
+across cells, not intercity navigation. Check **Gaps** and station access.

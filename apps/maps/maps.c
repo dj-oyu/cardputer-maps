@@ -38,7 +38,8 @@ static int orientation(void)
 {
     return heading ? course : bearing;
 }
-static cz_map_point_t path[512], trip_target;
+static cz_map_point_t path[CZ_MAP_WALK_POINTS], trip_target;
+static bool fixed_start;
 
 static int px(cz_map_point_t p) { return cz_map_pixel(p.east,p.north).x; }
 static int py(cz_map_point_t p) { return cz_map_pixel(p.east,p.north).y; }
@@ -82,6 +83,14 @@ static void route_to_pin(void)
     if (national_view()) {
         const cz_map_grid_t *g=cz_map_grid(cz_map_pack_active());
         if (!g) return;
+        /* The small graph clips dense neighborhoods. Switch to global
+         * indices before either endpoint can fall outside that window. */
+        if (fabs((double)nav.pin.east)>2000 || fabs((double)nav.pin.north)>2000 ||
+            fabs((double)nav.position.east)>2000 || fabs((double)nav.position.north)>2000) {
+            path_count=cz_jp_long(g->lat_e7,g->lon_e7,nav.position,nav.pin,
+                                  path,CZ_ARRAY_SIZE(path),&distance_m);
+            return;
+        }
         const cz_jp_cell_t *cell=cz_jp_corridor(g->lat_e7,g->lon_e7,nav.position,nav.pin);
         if (!cell) return;
         path_count=cz_jp_walk(cell,nav.position,nav.pin,path,CZ_ARRAY_SIZE(path),&distance_m);
@@ -126,13 +135,13 @@ static void overview(void)
     int c = cz_map_view.cosine, s = cz_map_view.sine;
     if (c < 0) c = -c;
     if (s < 0) s = -s;
-    int width = (right-left)*c + (top-bottom)*s;
-    int height = (right-left)*s + (top-bottom)*c;
+    i64 width = (i64)(right-left)*c + (i64)(top-bottom)*s;
+    i64 height = (i64)(right-left)*s + (i64)(top-bottom)*c;
     /* Reserve space even if HUD is off, so Tab can restore the pane
      * without covering either endpoint. Shift only as far as needed. */
-    while (nav.mpp < 128 && (width > (CZ_MAP_PANE_X-24)*16384*nav.mpp ||
-                           height > 84*16384*nav.mpp))
-        nav.mpp *= 2;
+    while (nav.mpp < 1000 && (width > (CZ_MAP_PANE_X-24)*16384LL*nav.mpp ||
+                            height > 84LL*16384*nav.mpp))
+        nav.mpp = nav.mpp==128 ? 250 : nav.mpp*2;
     if (nav.mpp>8) return;
     int shift=width/(2*16384*nav.mpp) - (CZ_MAP_PANE_X-12-160);
     if (shift>0) {
@@ -155,6 +164,7 @@ static bool live_position(void)
 
 static void reset_view(void)
 {
+    fixed_start=false;
     pin_name[0]=0;
     cz_map_trip_clear();
     cz_map_reset(&nav);
@@ -232,7 +242,10 @@ static void step(unsigned seconds)
 
 static void segment(cz_map_point_t a, cz_map_point_t b, int width, cz_color_t color)
 {
-    cz_gfx_line_w(px(a), py(a), px(b), py(b), width, color);
+    int x=px(a),y=py(a),u=px(b),v=py(b);
+    if ((x < -width && u < -width) || (y < -width && v < -width) ||
+        (x > 320+width && u > 320+width) || (y > 170+width && v > 170+width)) return;
+    cz_gfx_line_w(x,y,u,v,width,color);
 }
 
 static cz_map_point_t local_center(cz_map_point_t p)
@@ -304,6 +317,20 @@ static void japan_bookmarks(cz_map_point_t save)
     /* Outside Japan we can still open the list and jump back. */
     atlas_point(save,&geo.lat_e7,&geo.lon_e7);
     if (!cz_map_saved_japan(nav.pinned,geo,&target,label,sizeof label)) return;
+    if (fixed_start && !receiving) {
+        const cz_map_grid_t *g=cz_map_grid(cz_map_pack_active());
+        if (g) {
+            double dx=111320*cos(g->lat_e7*(3.141592653589793/1800000000.0));
+            cz_map_point_t pin={(int)round((target.lon_e7-g->lon_e7)*dx/1e7),
+                                (int)round((target.lat_e7-g->lat_e7)*.011094)};
+            if (fabs((double)pin.east)<=20000 && fabs((double)pin.north)<=20000) {
+                snprintf(pin_name,sizeof pin_name,"%s",label);
+                destination(pin);
+                overview();
+                return;
+            }
+        }
+    }
     int scale=nav.mpp>8 ? 2 : nav.mpp;
     int angle=bearing;
     if (!japan_at(target.lat_e7,target.lon_e7,scale)) {
@@ -315,12 +342,52 @@ static void japan_bookmarks(cz_map_point_t save)
     destination(nav.center);
 }
 
+/* Keep a planned route in the new tangent plane while inspecting a
+ * distant bend. Never move a live GNSS fix with a manual pan. */
+static bool inspect_walk(int lat,int lon,int scale)
+{
+    if (receiving || !national_view() || !routing || path_count<1) return false;
+    const cz_map_grid_t *g=cz_map_grid(cz_map_pack_active());
+    if (!g || fabs((double)nav.center.east)>22000 || fabs((double)nav.center.north)>22000)
+        return false;
+    double dx=111320*cos(g->lat_e7*(3.141592653589793/1800000000.0));
+    int old_lat=g->lat_e7, old_lon=g->lon_e7;
+    cz_map_point_t center;
+    if (!cz_map_japan_open(lat,lon,&center)) return false;
+    g=cz_map_grid(cz_map_pack_active());
+    double next=111320*cos(g->lat_e7*(3.141592653589793/1800000000.0));
+    double east=(old_lon-g->lon_e7)*next/1e7, north=(old_lat-g->lat_e7)*.011094;
+    for (int i=-2;i<path_count;i++) {
+        cz_map_point_t *point=i==-2?&nav.position:i==-1?&nav.pin:&path[i];
+        point->east=(int)round(point->east*next/dx+east);
+        point->north=(int)round(point->north+north);
+    }
+    nav.center=center;
+    nav.mpp=scale;
+    return true;
+}
+
 static bool japan_pan(int scale)
 {
     int lat,lon;
-    if (nav.pinned || !atlas_center(&lat,&lon)) return false;
-    int angle=bearing;
+    if (!atlas_center(&lat,&lon)) return false;
+    if (nav.pinned) return inspect_walk(lat,lon,scale);
+    int angle=bearing, start_lat=0,start_lon=0;
+    bool keep=fixed_start && !receiving && national_view() &&
+              atlas_point(nav.position,&start_lat,&start_lon);
     if (!japan_at(lat,lon,scale)) return false;
+    if (keep) {
+        const cz_map_grid_t *g=cz_map_grid(cz_map_pack_active());
+        if (g) {
+            double dx=111320*cos(g->lat_e7*(3.141592653589793/1800000000.0));
+            cz_map_point_t start={(int)round((start_lon-g->lon_e7)*dx/1e7),
+                                  (int)round((start_lat-g->lat_e7)*.011094)};
+            if (fabs((double)start.east)<=20000 && fabs((double)start.north)<=20000) {
+                nav.position=start;
+                fixed_start=true;
+            } else cz_ui_toast("Start reset: outside walk range",1600);
+        }
+    }
     bearing=angle;
     return true;
 }
@@ -333,7 +400,7 @@ static void zoom_step(int direction)
         int next=i+direction;
         if (next<0 || next>=(int)CZ_ARRAY_SIZE(scales)) return;
         if (scales[next]==8 && direction<0 && outside_pack()) {
-            if (nav.pinned) {
+            if (nav.pinned && (receiving || !national_view() || !routing || path_count<1)) {
                 cz_ui_toast("W: clear pin before moving",1300);
                 return;
             }
@@ -480,7 +547,7 @@ static void draw(unsigned rate, bool paused)
     badge(66,153,"H Help",CZ_WHITE);
 
     pin_pane();
-    if (nav.mpp>8 && outside_pack()) {
+    if (nav.mpp>8 && outside_pack() && !(national_view() && nav.pinned)) {
         int lat,lon;
         if (!atlas_center(&lat,&lon) || !cz_map_japan_contains(lat,lon))
             badge(4,131,"No detail  Enter: return",CZ_ORANGE);
@@ -507,7 +574,7 @@ static void draw(unsigned rate, bool paused)
     } else if (routing && path_count>0)
         snprintf(buf,sizeof buf,"Walk %d m",distance_m);
     else if (routing)
-        snprintf(buf,sizeof buf,"No path");
+        snprintf(buf,sizeof buf,"%s",path_count==-CZ_ENOSPC?"Walk limit":path_count==-CZ_ENOMEM?"Low memory":"No path");
     else
         snprintf(buf,sizeof buf,"Pin %d m",(int)round(hypot(nav.pin.east-nav.position.east,
                                                         nav.pin.north-nav.position.north)));
@@ -607,7 +674,8 @@ static void help(void)
         "A       Packs      M      Regions",
         sim ? "Space   Play/pause  T Speed  N Step" :
         plan ? "R       Start at map centre" : "Enter   Return to GPS position",
-        sim ? "R Reset    P Simulate walk" : "",
+        sim ? "R Reset    P Simulate walk" :
+        plan && national_view() ? "R Start, zoom out, pan, W to walk" : "",
         power,
     };
     cz_gfx_fill_rect(0,CZ_UI_APP_Y,320,CZ_UI_APP_H,INK);
@@ -802,12 +870,13 @@ wait_for_input:
         }
         if (!cz_map_region_active() && nav.mpp>8 && outside_pack() &&
             ((browsing() && !receiving && key==CZ_KEY_R) ||
-             (!nav.pinned && (key==CZ_KEY_W || key==CZ_KEY_D)))) {
+             (!national_view() && !nav.pinned && (key==CZ_KEY_W || key==CZ_KEY_D)))) {
             cz_ui_toast("Outside local map",1000);
             continue;
         }
         if (browsing() && !receiving && !cz_map_region_active() && key==CZ_KEY_R) {
             nav.position=nav.center;
+            fixed_start=national_view();
             route_to_pin();
             cz_ui_toast("Start at map centre",900);
             continue;
@@ -901,7 +970,8 @@ wait_for_input:
             if (cz_map_inspect(path,routing && nav.pinned ? path_count : 0,distance_m,
                                nav.position,nav.pin,&nav.center)) {
                 nav.follow = false;
-                nav.mpp = 1;
+                nav.mpp=1;
+                if (national_view() && outside_pack() && !japan_pan(1)) nav.mpp=16;
             }
             break;
         case CZ_KEY_Q: case CZ_KEY_E:
@@ -948,9 +1018,17 @@ wait_for_input:
         case CZ_KEY_W:
             pin_name[0]=0;
             if (nav.pinned) nav.pinned = routing = false;
-            else destination(nav.center);
+            else {
+                destination(nav.center);
+                if (national_view() && nav.mpp>8 && path_count>0) overview();
+            }
             break;
-        case CZ_KEY_ENTER: nav.follow = true; nav.center = nav.position; break;
+        case CZ_KEY_ENTER:
+            nav.follow=true;
+            nav.center=nav.position;
+            if (national_view() && outside_pack() && nav.mpp<=8 && nav.pinned)
+                japan_pan(nav.mpp);
+            break;
         case CZ_KEY_I:
             zoom_step(-1);
             break;

@@ -25,3 +25,4 @@ test:
 	python3 -B tools/maps/test_plateau_area.py
 	python3 -B tools/maps/test_national.py
 	python3 -B tools/maps/test_walk2.py
+	python3 -B tools/maps/test_walk_merge.py

@@ -53,3 +53,8 @@ build/maps-host/jp_find_verify
 
 ${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -Iinclude -Iapps/maps tests/host/maps/jp_reader_verify.c apps/maps/jp_walk.c -lm -o build/maps-host/jp_reader_verify
 build/maps-host/jp_reader_verify
+
+if [ -n "${CZ_MAPS_WALK_DIR:-}" ]; then
+    ${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -Iinclude -Iapps/maps tests/host/maps/jp_long_verify.c -lm -lz -o build/maps-host/jp_long_verify
+    build/maps-host/jp_long_verify "$CZ_MAPS_WALK_DIR"
+fi

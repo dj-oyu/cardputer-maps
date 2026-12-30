@@ -66,12 +66,12 @@ static void example(void)
     fail = true;
     assert(PLAN(&g,P(0,0),P(300,0)) == -CZ_ENOMEM);
     fail = false;
-    assert(PLAN(&g,P(0,0),P(300,0)) == 4 && metres == 300);
-    assert(route[0].north == -10 && route[1].east == 150 && route[3].east == 300);
+    assert(PLAN(&g,P(0,0),P(300,0)) == 5 && metres == 307);
+    assert(route[0].north == -5 && route[2].east == 150 && route[4].east == 300);
     assert(allocations == 1);
     fail = true; /* GNSS update reuses the adjacency and work space. */
-    assert(PLAN(&g,P(300,0),P(0,0)) == 4 && metres == 300);
-    assert(route[0].east == 300 && route[2].east == 150 && route[3].north == -10);
+    assert(PLAN(&g,P(300,0),P(0,0)) == 5 && metres == 307);
+    assert(route[0].east == 300 && route[2].east == 150 && route[4].north == -5);
     assert(PLAN(&g,P(0,0),P(0,20)) == 2 && metres == 20);
     assert(PLAN(&g,P(0,0),P(0,0)) == 1 && !metres);
     assert(PLAN(&g,P(0,-135),P(300,-10)) == 4);
@@ -187,20 +187,60 @@ static void alternatives(void)
     cz_jp_walk_reset();
     g.nvertices = 2;
     g.nedges = 1;
-    /* A shared nearest junction is not a route between distinct fixes.
-     * If a second snap is available, try it in both directions. */
+    /* On one edge the path runs directly between the projections. */
     write_pair(v,0,0,0);
     write_pair(v,1,100,0);
-    assert(PLAN(&g,P(0,0),P(20,0)) == -CZ_EHOSTUNREACH && !metres);
-    assert(PLAN(&g,P(20,0),P(0,0)) == -CZ_EHOSTUNREACH && !metres);
-    assert(PLAN(&g,P(3,4),P(0,0)) == 1 && !metres);
-    assert(PLAN(&g,P(0,0),P(48,0)) == 2 && metres == 100);
-    assert(PLAN(&g,P(48,0),P(0,0)) == 2 && metres == 100);
+    assert(PLAN(&g,P(0,0),P(20,0)) == 2 && metres == 20);
+    assert(PLAN(&g,P(20,0),P(0,0)) == 2 && metres == 20);
+    assert(PLAN(&g,P(3,4),P(0,0)) == 2 && metres == 3);
+    assert(PLAN(&g,P(0,0),P(48,0)) == 2 && metres == 48);
+    assert(PLAN(&g,P(48,0),P(0,0)) == 2 && metres == 48);
+    assert(PLAN(&g,P(37,2),P(78,5)) == 2 && metres == 41);
+    assert(route[0].east == 37 && route[1].east == 78);
+    assert(!route[0].north && !route[1].north);
+    assert(PLAN(&g,P(78,5),P(37,2)) == 2 && metres == 41);
+    assert(PLAN(&g,P(-15,0),P(0,0)) == -CZ_EHOSTUNREACH && !metres);
+    assert(PLAN(&g,P(0,0),P(-15,0)) == -CZ_EHOSTUNREACH && !metres);
+    assert(PLAN(&g,P(-3,4),P(0,0)) == 1 && !metres);
     cz_jp_walk_reset();
     /* Coordinates in neighboring cells may span more than 65535 dm. */
     write_pair(v,0,-8192,-8192);
     write_pair(v,1,8192,8192);
     assert(PLAN(&g,P(-8192,-8192),P(8192,8192)) == 2 && metres == 23171);
+    cz_jp_walk_reset();
+}
+
+static void projection(void)
+{
+    u8 v[16], e[12];
+    cz_jp_cell_t g={.vertices=v,.edges=e,.nvertices=4,.nedges=2};
+    write_pair(v,0,-400,0);
+    write_pair(v,1,400,0);
+    write_pair(v,2,0,-400);
+    write_pair(v,3,0,400);
+    write_pair(e,0,0,1);
+    write_pair(e,1,2,3);
+    /* Long ways can be used without being near a vertex. A geometric
+     * crossing does not make the two ways connected. */
+    assert(PLAN(&g,P(-180,7),P(0,180)) == -CZ_EHOSTUNREACH);
+    assert(PLAN(&g,P(-180,7),P(180,2)) == 2 && metres == 360);
+    assert(PLAN(&g,P(-180,126),P(180,2)) == -CZ_ENOENT);
+    cz_jp_walk_reset();
+    g.nedges=3;
+    write_pair(e,2,1,3);
+    assert(PLAN(&g,P(-180,7),P(0,180)) == 4 && metres == 1366);
+    assert(route[0].east == -180 && route[1].east == 400);
+    assert(route[2].north == 400 && route[3].north == 180);
+    assert(PLAN(&g,P(0,180),P(-180,7)) == 4 && metres == 1366);
+    route[0].east = 5000;
+    assert(cz_jp_walk(&g,P(0,180),P(-180,7),route,3,&metres) == -CZ_ENOSPC);
+    assert(route[0].east == 5000 && !metres);
+    cz_jp_walk_reset();
+    g.nedges=1;
+    g.nvertices=2;
+    write_pair(v,0,-8192,-8192);
+    write_pair(v,1,8192,8192);
+    assert(PLAN(&g,P(-5000,-5000),P(5000,5000)) == 2 && metres == 14142);
     cz_jp_walk_reset();
 }
 
@@ -232,6 +272,7 @@ int main(void)
     example();
     pairs();
     alternatives();
+    projection();
     large();
     puts("National walk: disconnected snaps, shortest paths, cache, malformed and large cells passed");
 }

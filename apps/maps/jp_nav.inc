@@ -499,3 +499,5 @@ const cz_jp_cell_t *cz_jp_extended(int lat_e7,int lon_e7)
     const cz_jp_cell_t *home=cz_jp_load(lat_e7,lon_e7);
     return home && walk_split ? walk_join(0x1feu) : home;
 }
+
+#include "jp_long.inc"

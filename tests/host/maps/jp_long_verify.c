@@ -1,0 +1,107 @@
+/* Optional real-extract test, no generated data is checked in.
+ * cc -std=gnu11 -Iinclude -Iapps/maps tests/host/maps/jp_long_verify.c -lm -lz -o build/long
+ * build/long build/region59/full   # combined Kanto + Hokkaido JWA2 directory */
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <zlib.h>
+#include <cz/mem.h>
+#include <cz/kernel.h>
+#include <cz/vfs.h>
+
+static const char *root;
+static unsigned opened;
+struct cz_file { FILE *f; };
+void *cz_malloc(size_t n) { return malloc(n); }
+void *cz_calloc(size_t n,size_t width) { return calloc(n,width); }
+void cz_free(void *p) { free(p); }
+void cz_yield(void) {}
+u64 cz_time_us(void) { return 0; }
+void cz_jp_walk_reset(void) {}
+int cz_open(const char *path,int flags,cz_file_t **out)
+{
+    static struct cz_file f;
+    assert(flags==CZ_O_RDONLY && !f.f);
+    char name[1024];
+    snprintf(name,sizeof name,"%s/%s",root,strrchr(path,'/')+1);
+    f.f=fopen(name,"rb");
+    if (!f.f) return -CZ_ENOENT;
+    opened++;
+    *out=&f;
+    return 0;
+}
+int cz_close(cz_file_t *f) { fclose(f->f); f->f=NULL; return 0; }
+i64 cz_fsize(cz_file_t *f)
+{
+    long pos=ftell(f->f);
+    fseek(f->f,0,SEEK_END);
+    long end=ftell(f->f);
+    fseek(f->f,pos,SEEK_SET);
+    return end;
+}
+ssize_t cz_read(cz_file_t *f,void *buf,size_t n) { return fread(buf,1,n,f->f); }
+i64 cz_seek(cz_file_t *f,i64 pos,int whence)
+{
+    return whence==CZ_SEEK_SET && !fseek(f->f,pos,SEEK_SET) ? pos : -1;
+}
+static u16 r16(const u8 *p) { return p[0]+p[1]*256; }
+static u32 r32(const u8 *p) { return r16(p)+r16(p+2)*65536u; }
+static u32 crc(const u8 *p,unsigned len) { return crc32(0,p,len); }
+typedef struct {
+    const u8 *src;
+    u8 *meta, *data;
+    unsigned left, split, written, limit;
+    u32 crc, expected;
+} zip_io_t;
+static bool zip_decode(zip_io_t *z)
+{
+    z_stream stream={.next_in=(u8 *)z->src,.avail_in=z->left,.next_out=z->data,.avail_out=z->limit};
+    if (inflateInit2(&stream,-15)!=Z_OK) return false;
+    bool ok=inflate(&stream,Z_FINISH)==Z_STREAM_END && !stream.avail_in && !stream.avail_out &&
+            crc(z->data,z->limit)==z->expected;
+    inflateEnd(&stream);
+    return ok;
+}
+
+#define CZ_JP_READER_TEST
+#include "../../../apps/maps/jp_nav.inc"
+
+static double dist(cz_map_point_t a,cz_map_point_t b)
+{
+    return hypot(a.east-b.east,a.north-b.north);
+}
+
+static void verify(int lat,int lon,cz_map_point_t from,cz_map_point_t to)
+{
+    cz_map_point_t path[4096], again[4096];
+    int m=-1,other;
+    opened=0;
+    int n=cz_jp_long(lat,lon,from,to,path,4096,&m);
+    printf("(%d,%d) -> (%d,%d) files %u points %d path %dm",from.east,from.north,
+           to.east,to.north,opened,n,m);
+    if (n>0) printf(" gaps %.1f %.1f",dist(from,path[0]),dist(to,path[n-1]));
+    puts("");
+    fflush(stdout);
+    assert(n>1 && m>0 && dist(from,path[0])<=125 && dist(to,path[n-1])<=125);
+    double d=0;
+    for (int i=1;i<n;i++) d+=dist(path[i-1],path[i]);
+    assert(fabs(d-m)<.51+.01*n);
+    assert(cz_jp_long(lat,lon,from,to,again,n,&other)==n);
+    assert(!memcmp(path,again,n*sizeof *path) && other==m);
+    assert(cz_jp_long(lat,lon,from,to,again,n-1,&other)==-CZ_ENOSPC && !other);
+    assert(cz_jp_long(lat,lon,to,from,again,4096,&other)>0 && other==m);
+}
+
+int main(int argc,char **argv)
+{
+    assert(argc==2);
+    root=argv[1];
+    cz_map_point_t tokyo={416,-699}, sapporo={-952,688};
+    verify(356812000,1397671000,tokyo,(cz_map_point_t){416-6144,-699});
+    verify(430687000,1413508000,sapporo,(cz_map_point_t){-952+6144,688});
+    verify(356812000,1397671000,tokyo,(cz_map_point_t){-5734,96});
+    verify(430687000,1413508000,sapporo,(cz_map_point_t){8947,-2630});
+    cz_jp_close();
+}

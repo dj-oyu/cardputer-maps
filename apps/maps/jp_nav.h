@@ -17,6 +17,8 @@ const cz_jp_cell_t *cz_jp_corridor(int lat_e7, int lon_e7, cz_map_point_t a, cz_
 const cz_jp_cell_t *cz_jp_extended(int lat_e7, int lon_e7);
 const cz_jp_cell_t *cz_jp_load(int lat_e7, int lon_e7);
 void cz_jp_close(void);
+int cz_jp_long(int lat_e7,int lon_e7,cz_map_point_t from,cz_map_point_t to,
+               cz_map_point_t *path,int cap,int *metres);
 int cz_jp_walk(const cz_jp_cell_t *cell, cz_map_point_t from, cz_map_point_t to,
                cz_map_point_t *path, int cap, int *metres);
 void cz_jp_walk_reset(void);

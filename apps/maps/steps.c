@@ -15,7 +15,7 @@ static double gap(cz_map_point_t a, cz_map_point_t b)
  * at least four metres either side. Never bridge the gaps to the pins. */
 int cz_map_steps(const cz_map_point_t *p, int n, cz_map_step_t *steps, int cap)
 {
-    if (!p || !steps || n<1 || n>512 || cap<2) return 0;
+    if (!p || !steps || n<1 || n>CZ_MAP_WALK_POINTS || cap<2) return 0;
     int used=0, last=0;
     double d=0;
     steps[used++]=(cz_map_step_t){0,0,MAP_START};
@@ -42,7 +42,7 @@ int cz_map_steps(const cz_map_point_t *p, int n, cz_map_step_t *steps, int cap)
 bool cz_map_inspect(const cz_map_point_t *p, int n, int metres,
                     cz_map_point_t from, cz_map_point_t to, cz_map_point_t *focus)
 {
-    if (n<1 || n>512) {
+    if (n<1 || n>CZ_MAP_WALK_POINTS) {
         cz_ui_toast("Choose a walking route first",1600);
         return false;
     }

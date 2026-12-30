@@ -7,10 +7,15 @@
 #include <math.h>
 
 enum { HALF = 8192, SNAP = 125, EXTRA = 15, PENALTY = 4, NONE = 65535, MAX_EDGES = 524288 };
+/* a vertex (b == NONE) or a point in the interior of edge a--b */
+typedef struct { u16 a, b; unsigned gap; } snap_t;
 typedef struct {
-    u64 cost;
     u32 first;
-    u16 component, parent, slot, heap;
+    u16 component, heap;
+    union {
+        snap_t nearest[2]; /* component roots, before heap initialization */
+        struct { u64 cost; u16 parent, slot, via; };
+    };
 } node_t;
 typedef struct { u16 to; u32 dm; } arc_t;
 
@@ -129,42 +134,82 @@ static bool near_cell(cz_map_point_t p)
            p.north >= -HALF-SNAP && p.north <= HALF+SNAP;
 }
 
-/* Independent nearest snaps can pick two disconnected paths. Find the
- * anchor pair (by sum of squared snap gaps) sharing a component, requiring
- * each gap to be <=125 m. Reuse the Dijkstra fields for these candidates. */
-static int snap_pair(cz_map_point_t a, cz_map_point_t b, unsigned *start, unsigned *end)
+/* Project onto the open segment, leaving endpoint handling to the vertex
+ * pass. Keep the identity of the edge independently of the rounded XY:
+ * two crossing ways must never share a temporary vertex. Distances in dm. */
+typedef struct { cz_map_point_t pos; unsigned gap, along; } projection_t;
+
+static bool project(cz_map_point_t p, cz_map_point_t a, cz_map_point_t b, projection_t *r)
 {
-    if (!near_cell(a) || !near_cell(b)) return -CZ_ENOENT;
+    int x = p.east-a.east, y = p.north-a.north;
+    int dx = b.east-a.east, dy = b.north-a.north;
+    if ((x > SNAP && x-dx > SNAP) || (x < -SNAP && x-dx < -SNAP) ||
+        (y > SNAP && y-dy > SNAP) || (y < -SNAP && y-dy < -SNAP)) return false;
+    int len2 = dx*dx+dy*dy, dot = x*dx+y*dy;
+    if (dot <= 0 || dot >= len2) return false; /* also zero-length edges */
+    double len = sqrt(len2), gap = fabs((double)(x*dy-y*dx))/len;
+    if (gap > SNAP) return false;
+    double t = (double)dot/len2;
+    r->pos = (cz_map_point_t){(int)round(a.east+t*dx),(int)round(a.north+t*dy)};
+    if (!squared(r->pos,a) || !squared(r->pos,b)) return false;
+    r->gap = (unsigned)(10*gap+.5);
+    r->along = (unsigned)(10.0*dot/len+.5);
+    return true;
+}
+
+static unsigned dm(unsigned d2)
+{
+    return (unsigned)(sqrt(d2)*10+.5);
+}
+
+/* Find the closest pair sharing an actual graph component. Vertices win
+ * distance ties, preserving exact fixes even at grade-separated crossings. */
+static int anchors(cz_map_point_t from, cz_map_point_t to, snap_t *start, snap_t *end)
+{
+    if (!near_cell(from) || !near_cell(to)) return -CZ_ENOENT;
     unsigned n = source.nvertices;
     bool have_a = false, have_b = false;
-    unsigned best = 2*SNAP*SNAP+1;
-    for (unsigned i = 0; i < n; i++) nodes[i].cost = ~0u;
+    const cz_map_point_t fixes[2] = {from,to};
+    for (unsigned i = 0; i < n; i++)
+        nodes[i].nearest[0].gap = nodes[i].nearest[1].gap = NONE;
     for (unsigned i = 0; i < n; i++) {
         cooperate(i);
         if (nodes[i].component == NONE) continue;
-        node_t *root = &nodes[nodes[i].component];
-        cz_map_point_t p = point(i);
-        unsigned x = squared(p,a), y = squared(p,b);
-        unsigned ax = root->cost & 65535u, by = root->cost >> 16;
-        if (x <= SNAP*SNAP && x < ax) {
-            have_a = true;
-            root->parent = i;
-            ax = x;
+        snap_t *pair = nodes[nodes[i].component].nearest;
+        cz_map_point_t v = point(i);
+        for (unsigned j = 0; j < 2; j++) {
+            unsigned d2 = squared(v,fixes[j]);
+            if (d2 > SNAP*SNAP) continue;
+            unsigned d = dm(d2);
+            if (d < pair[j].gap) pair[j] = (snap_t){i,NONE,d};
         }
-        if (y <= SNAP*SNAP && y < by) {
-            have_b = true;
-            root->slot = i;
-            by = y;
+    }
+    for (unsigned i = 0; i < source.nedges; i++) {
+        cooperate(i);
+        unsigned a = word(source.edges+4*i), b = word(source.edges+4*i+2);
+        snap_t *pair = nodes[nodes[a].component].nearest;
+        for (unsigned j = 0; j < 2; j++) {
+            projection_t r;
+            if (pair[j].gap && project(fixes[j],point(a),point(b),&r) && r.gap < pair[j].gap)
+                pair[j] = (snap_t){a,b,r.gap};
         }
-        root->cost = ax | (by << 16);
-        if (ax + by < best) {
-            best = ax + by;
-            *start = root->parent;
-            *end = root->slot;
+    }
+    unsigned best = ~0u;
+    for (unsigned i = 0; i < n; i++) {
+        if (nodes[i].component != i) continue;
+        snap_t a = nodes[i].nearest[0], b = nodes[i].nearest[1];
+        have_a |= a.gap != NONE;
+        have_b |= b.gap != NONE;
+        if (a.gap == NONE || b.gap == NONE) continue;
+        unsigned score = a.gap*a.gap + b.gap*b.gap;
+        if (score < best) {
+            best = score;
+            *start = a;
+            *end = b;
         }
     }
     if (!have_a || !have_b) return -CZ_ENOENT;
-    return best > 2*SNAP*SNAP ? -CZ_EHOSTUNREACH : 0;
+    return best == ~0u ? -CZ_EHOSTUNREACH : 0;
 }
 
 static void put(unsigned i, unsigned v)
@@ -204,27 +249,23 @@ static unsigned pop(void)
     return result;
 }
 
-/* Keep the nearest connected pair as a feasible upper bound on the gaps.
- * At most 15 extra metres can buy access to another path, with a 4:1
- * preference for mapped walking. Exact snaps stay fixed. An alternate may
- * not be the opposite anchor or be as close to the other endpoint, so a
- * single candidate cannot absorb both ends of a short walk. */
-static unsigned limit(cz_map_point_t p, unsigned anchor)
+/* Keep the nearest connected anchors. Allow another way within 15 m
+ * extra per end, charging unmapped gaps four times the mapped length. */
+static bool eligible(snap_t anchor, unsigned a, unsigned b, unsigned gap,
+                     cz_map_point_t p, cz_map_point_t fix, cz_map_point_t other)
 {
-    unsigned d = squared(p,point(anchor));
-    if (!d) return 0;
-    unsigned r = (unsigned)sqrt(d) + EXTRA;
-    return r < SNAP ? r*r : SNAP*SNAP;
+    if ((a == anchor.a && b == anchor.b) || (b == anchor.a && a == anchor.b)) return true;
+    return anchor.gap && gap <= anchor.gap + 10*EXTRA && squared(p,fix) < squared(p,other);
 }
 
-static unsigned gap_dm(unsigned id, cz_map_point_t p, cz_map_point_t other,
-                       unsigned anchor, unsigned opposite, unsigned max2)
+static void seed(unsigned i, unsigned via, unsigned cost)
 {
-    cz_map_point_t v = point(id);
-    unsigned d = squared(v,p);
-    if (id != anchor && (id == opposite || !max2 || d > max2 ||
-                         d >= (unsigned)squared(v,other))) return NONE;
-    return (unsigned)(sqrt(d)*10 + .5);
+    if (cost < nodes[i].cost) {
+        nodes[i].cost = cost;
+        nodes[i].via = via;
+        nodes[i].parent = NONE;
+        decrease(i);
+    }
 }
 
 int cz_jp_walk(const cz_jp_cell_t *cell, cz_map_point_t from, cz_map_point_t to,
@@ -237,40 +278,63 @@ int cz_jp_walk(const cz_jp_cell_t *cell, cz_map_point_t from, cz_map_point_t to,
     deadline = cz_time_us() + 4500;
     int rc = prepare(cell);
     if (rc) return rc;
-    unsigned start = 0, end = 0;
-    rc = snap_pair(from,to,&start,&end);
+    snap_t start = {0}, end = {0};
+    rc = anchors(from,to,&start,&end);
     if (rc) return rc;
-    unsigned a2 = limit(from,start), b2 = limit(to,end);
-    /* A sparse graph can put both anchors on one vertex. Outside the UI's
-     * 5 m arrival tolerance reserve it for the nearer endpoint. The other
-     * must reach a distinct vertex, or we have no mapped walk to show. */
-    bool shared = start == end && squared(from,to) > 25;
-    bool reserve_end = shared && squared(point(start),to) < squared(point(start),from);
+    bool apart = squared(from,to) > 25;
+    bool shared = start.a == end.a && start.b == NONE && end.b == NONE && apart;
+    bool reserve_end = shared && end.gap < start.gap;
     used = 0;
     for (unsigned i = 0; i < source.nvertices; i++) {
         cooperate(i);
         nodes[i].cost = ~0ull;
         nodes[i].slot = 0;
-        if (nodes[i].component == NONE || (reserve_end && i == start)) continue;
-        unsigned gap = gap_dm(i,from,to,start,end,a2);
-        if (gap != NONE) {
-            nodes[i].cost = PENALTY*gap;
-            nodes[i].parent = NONE;
-            decrease(i);
+        if (nodes[i].component == NONE || (reserve_end && i == start.a)) continue;
+        cz_map_point_t p = point(i);
+        unsigned d2 = squared(p,from);
+        if (d2 > SNAP*SNAP) continue;
+        unsigned gap = dm(d2);
+        if (eligible(start,i,NONE,gap,p,from,to)) seed(i,NONE,PENALTY*gap);
+    }
+
+    unsigned visited = 0, best = NONE, extra = 0;
+    u64 score = ~0ull;
+    cz_map_point_t direct = {0}, finish = {0};
+    /* A projected start can travel to either original endpoint. When both
+     * fixes project onto this edge, also try the intervening segment. */
+    for (unsigned i = 0; i < source.nedges && (start.gap || start.b != NONE); i++) {
+        cooperate(i);
+        unsigned a = word(source.edges+4*i), b = word(source.edges+4*i+2);
+        cz_map_point_t p = point(a), q = point(b);
+        projection_t r, s;
+        if (!project(from,p,q,&r) || !eligible(start,a,b,r.gap,r.pos,from,to)) continue;
+        seed(a,b,PENALTY*r.gap+r.along);
+        seed(b,a,PENALTY*r.gap+dm(squared(p,q))-r.along);
+        if (!project(to,p,q,&s) || !eligible(end,a,b,s.gap,s.pos,to,from)) continue;
+        unsigned d = r.along > s.along ? r.along-s.along : s.along-r.along;
+        if (apart && !squared(r.pos,s.pos)) continue;
+        unsigned total = d + PENALTY*(r.gap+s.gap);
+        if (total < score) {
+            score = total;
+            direct = r.pos;
+            finish = s.pos;
+            extra = d;
         }
     }
-    /* Virtual source and sink, with no synthetic edges in the returned
-     * polyline. The first destination popped need not have the best gap. */
-    unsigned visited = 0, best = NONE;
-    u64 score = ~0ull;
     while (used) {
         unsigned v = pop();
         if (nodes[v].cost >= score) break;
-        unsigned gap = gap_dm(v,to,from,end,start,b2);
-        if (gap != NONE && !(shared && !reserve_end && v == end) &&
-            nodes[v].cost + PENALTY*gap < score) {
-            best = v;
-            score = nodes[v].cost + PENALTY*gap;
+        cz_map_point_t p = point(v);
+        unsigned d2 = squared(p,to);
+        if (d2 <= SNAP*SNAP && !(shared && !reserve_end && v == end.a)) {
+            unsigned gap = dm(d2);
+            if (eligible(end,v,NONE,gap,p,to,from) &&
+                !(apart && nodes[v].parent == NONE && nodes[v].via == NONE) &&
+                nodes[v].cost + PENALTY*gap < score) {
+                best = v;
+                extra = 0;
+                score = nodes[v].cost + PENALTY*gap;
+            }
         }
         for (unsigned i = nodes[v].first; i < nodes[v+1].first; i++) {
             cooperate(++visited);
@@ -281,17 +345,49 @@ int cz_jp_walk(const cz_jp_cell_t *cell, cz_map_point_t from, cz_map_point_t to,
                 nodes[w].cost = d;
                 decrease(w);
             }
+            /* Enter a projected destination only from an endpoint of
+             * its edge. Never double back along the start segment. */
+            if ((!end.gap && end.b == NONE) ||
+                (nodes[v].parent == NONE && nodes[v].via == w)) continue;
+            projection_t r;
+            if (!project(to,p,point(w),&r) || !eligible(end,v,w,r.gap,r.pos,to,from)) continue;
+            u64 total = nodes[v].cost + r.along + PENALTY*r.gap;
+            if (total < score) {
+                best = v;
+                finish = r.pos;
+                extra = r.along;
+                score = total;
+            }
         }
     }
-    if (best == NONE) return -CZ_EHOSTUNREACH;
+    if (best == NONE) {
+        if (score == ~0ull) return -CZ_EHOSTUNREACH;
+        int n = squared(direct,finish) ? 2 : 1;
+        if (n > cap) return -CZ_ENOSPC;
+        path[0] = direct;
+        path[n-1] = finish;
+        *metres = (int)((extra + 5) / 10);
+        return n;
+    }
     int count = 1;
     unsigned first = best;
     while (nodes[first].parent != NONE) {
         if (++count > cap) return -CZ_ENOSPC;
         first = nodes[first].parent;
     }
+    int offset = nodes[first].via != NONE;
+    if (count + offset + (extra != 0) > cap) return -CZ_ENOSPC;
+    u64 length = nodes[best].cost - nodes[first].cost + extra;
+    if (offset) {
+        projection_t r;
+        if (!project(from,point(first),point(nodes[first].via),&r)) return -CZ_EINVAL;
+        path[0] = r.pos;
+        length += r.along;
+    }
     unsigned v = best;
-    for (int j = count; j; v = nodes[v].parent) path[--j] = point(v);
-    *metres = (int)((nodes[best].cost - nodes[first].cost + 5) / 10);
+    for (int j = count; j; v = nodes[v].parent) path[offset + --j] = point(v);
+    count += offset;
+    if (extra) path[count++] = finish;
+    *metres = (int)((length + 5) / 10);
     return count;
 }

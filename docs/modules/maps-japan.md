@@ -180,8 +180,8 @@ totals and exclude attribution, sources, and any future cross-cell links.
 
 ### JWA2 split navigation files
 
-Use the **Regional walking data** workflow for Kanto and Hokkaido. It runs two
-independent jobs on the dedicated ci/walk-regions-v2 branch. The output includes
+Use the **Japan walking data** workflow for all eight Geofabrik regions. It runs up to five
+concurrent jobs on the dedicated ci/walk-regions-v2 branch. The output includes
 the source URL and digest, conversion statistics and a verification pass over
 every compressed block. Artifacts expire after one day. The initial regional
 run used NET2. The current encoder also tries lossless CHN2 per block.
@@ -227,11 +227,12 @@ JWA1 even when a particular cell is missing. Map display still uses JPZ1.
   of the endpoints with a 250 m margin. Retry failed routes with up to eight
   neighboring cells. The UI flags detours above 2.5 times the direct distance
   plus 50 m. The graph uses at most 65535 vertices and
-  524288 edges. Dense neighborhoods may be clipped. The route limit is 512 points.
+  524288 edges. Dense neighborhoods may be clipped. The route output holds up to 4096 points.
 * Endpoint selection starts from the nearest connected pair and permits
   alternatives at most 15 m farther from either end, within 125 m overall.
   Exact anchors stay fixed. Gap metres cost four times a routed metre during
-  selection and are shown separately. Routes are local suggestions only.
+  selection and are shown separately. Nearby searches also project the endpoints onto
+  the interiors of mapped edges without joining coincident roads. Routes are suggestions only.
 
 
 ### Regional pilot
@@ -252,3 +253,51 @@ Vertex order, undirected edge multisets and border tables matched exactly.
 The merged package includes 16646 cells and 75593339 bytes with attribution and
 provenance. Two overlaps contained ferry terminals. No surface geometry had
 to be replaced. These figures do not estimate national coverage.
+
+### Nationwide conversion and multi-cell routes
+
+The [national Actions run](https://github.com/dj-oyu/cardputer-maps/actions/runs/52704621473)
+generated eight regional packages with OSM attribution and PC-only merge.ids.
+Download all artifacts from the same run. Keep each region in a separate folder.
+For a local build from PBF, pass --merge-ids to japan_walk2.py for each region.
+Run the following in the map repository, replacing build/regions with the parent
+of those directories and choosing an unused output directory.
+
+```sh
+python3 -B tools/maps/walk_merge.py --out build/japan-walk build/regions/hokkaido build/regions/tohoku build/regions/kanto build/regions/chubu build/regions/kansai build/regions/chugoku build/regions/shikoku build/regions/kyushu
+CZ_MAPS_WALK_DIR=build/japan-walk make test
+```
+
+The merger streams unique blocks, combines overlapping facility records, and
+rebuilds shared graphs using original OSM node IDs. It rejects inconsistent
+coordinates. Only install the resulting directory's contents on SD. The extra
+merge.ids associates each graph's local indices with u64 OSM IDs and stays on
+the PC. Keep raw downloads outside git. The regular JPZ1 geometry is unchanged.
+
+| Region | Cells before merge | Output MB excluding merge.ids | Conversion s |
+|---|---:|---:|---:|
+| Hokkaido | 11081 | 17.87 | 107.82 |
+| Tohoku | 11055 | 40.11 | 219.28 |
+| Kanto | 5567 | 57.73 | 286.18 |
+| Chubu | 10997 | 60.06 | 235.57 |
+| Kansai | 5540 | 43.64 | 256.23 |
+| Chugoku | 5662 | 32.86 | 135.72 |
+| Shikoku | 3403 | 21.79 | 45.17 |
+| Kyushu | 8365 | 54.00 | 244.73 |
+
+840 cells had multiple contributors. The final 60812 cells contain 1708026
+facility records, 50551545 vertex records and 51756776 edge records, including
+copies of seams. All 1162487 boundary IDs appeared in at least two cells.
+Total payload including the license and source list was 327108365 bytes.
+
+When either endpoint is over 2000 m from the grid origin on either axis,
+the planner switches to A* with 32-bit vertex indices. It reads cells intersecting
+the endpoint segment with 750 m of padding. On disconnected paths it tries
+2100 m. Joins require matching OSM IDs and consistent projected coordinates.
+The start and end use mapped vertices within 125 m and the same fourfold gap
+penalty. A* uses centimetre edge costs rounded up and a straight-line heuristic
+rounded down. Results are limited to the searched corridor. The limits are
+32 cells, 300000 vertices, 450000 edges, 4096 output points and coordinates
+within 20 km per axis of the active cell centre. The planner can miss longer
+detours. Station corridors and eligible elevator ways are included only when
+explicitly mapped. There is no floor selection or live gate information.

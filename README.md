@@ -75,3 +75,5 @@ of Git. Software is [MIT](LICENSE). Map data has separate terms.
 
 ### Nearby search in Japan
 Install the [optional navigation files](docs/modules/maps-japan.md#nearby-search-and-walking) to search for facilities and plan short walks across neighboring national map cells. Coverage depends on the installed extracts. Use **S** for search and **L** for directions.
+
+Japan navigation supports longer city walks across cells. Use **R** to set the start, **O** to zoom out, pan and press **W** at the destination. See [walking across map cells](docs/USAGE.md#walking-across-map-cells).

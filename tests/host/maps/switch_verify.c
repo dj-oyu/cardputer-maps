@@ -10,6 +10,8 @@ const cz_jp_cell_t *cz_jp_extended(int lat,int lon) { return cz_jp_load(lat,lon)
 const cz_jp_cell_t *cz_jp_corridor(int lat,int lon,cz_map_point_t a,cz_map_point_t b)
 { (void)a; (void)b; return cz_jp_load(lat,lon); }
 const cz_jp_cell_t *cz_jp_first(int lat,int lon) { return cz_jp_load(lat,lon); }
+int cz_jp_long(int lat,int lon,cz_map_point_t from,cz_map_point_t to,cz_map_point_t *p,int cap,int *metres)
+{ (void)lat; (void)lon; (void)from; (void)to; (void)p; (void)cap; (void)metres; return -1; }
 int cz_jp_walk(const cz_jp_cell_t *cell,cz_map_point_t a,cz_map_point_t b,cz_map_point_t *out,int cap,int *m)
 { (void)cell; (void)a; (void)b; (void)out; (void)cap; (void)m; return -1; }
 static int current;

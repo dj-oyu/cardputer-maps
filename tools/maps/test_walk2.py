@@ -112,6 +112,40 @@ class TestWalk2(unittest.TestCase):
         self.assertEqual(data, graph)
         self.assertLessEqual(len(blob), len(walk.deflate(walk.chains(graph))))
 
+    def test_station_and_sidecar(self):
+        xml = """<osm>
+          <node id="11" lon="140.001" lat="35.001"><tag k="entrance" v="yes"/></node>
+          <node id="12" lon="140.0125" lat="35.0125"><tag k="entrance" v="main"/></node>
+          <node id="13" lon="140.0125" lat="35.0125"/>
+          <node id="14" lon="140.0126" lat="35.0125"><tag k="railway" v="ticket_gate"/></node>
+          <node id="15" lon="140.0127" lat="35.0125"/>
+          <way id="1"><nd ref="11"/><nd ref="12"/><tag k="amenity" v="cafe"/>
+            <tag k="name" v="Station Cafe"/></way>
+          <way id="2"><nd ref="11"/><nd ref="12"/><tag k="highway" v="corridor"/>
+            <tag k="indoor" v="yes"/></way>
+          <way id="3"><nd ref="12"/><nd ref="13"/><tag k="highway" v="elevator"/></way>
+          <way id="4"><nd ref="13"/><nd ref="14"/><nd ref="15"/>
+            <tag k="highway" v="footway"/></way>
+          <way id="5"><nd ref="13"/><nd ref="15"/><nd ref="13"/>
+            <tag k="highway" v="elevator"/></way>
+        </osm>"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root/"test.osm"
+            source.write_text(xml, encoding="utf-8")
+            stats = walk.build([source], root/"regional", merge_ids=True)
+            walk.build([source], root/"device")
+            self.assertFalse((root/"device"/"merge.ids").exists())
+            self.assertEqual(stats["edges"], 2)
+            self.assertEqual(stats["station_ways"], 2)
+            (places, graph), = layers(root/"regional")
+            self.assertEqual(struct.unpack_from("<hh", places, walk.POI.size), (0, 0))
+            self.assertEqual([places, graph], next(layers(root/"device")))
+            sidecar = (root/"regional"/"merge.ids").read_bytes()
+            self.assertEqual(stats["merge_bytes"], len(sidecar))
+            self.assertEqual(struct.unpack_from("<HHI", sidecar), (5600, 1400, len(sidecar)-8))
+            self.assertEqual(struct.unpack("<3Q", zlib.decompress(sidecar[8:])), (11, 12, 13))
+
     def test_access(self):
         base = {"highway": "footway", "tunnel": "yes"}
         self.assertTrue(walk.walkable(base))
