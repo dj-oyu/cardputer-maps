@@ -62,7 +62,7 @@ python3 -B tools/maps/japan_sd.py ARCHIVES INTERMEDIATE
 python3 -B tools/maps/japan_zip.py INTERMEDIATE ZIP_SD
 ```
 
-Install only ZIP_SD (japan.idx and g000.zip through g063.zip for Japan)
+Install only ZIP_SD (japan.idx, japan.edg and g000.zip through g063.zip for Japan)
 in /sd/maps/japan/. Stage updates with Maps closed. Keep the original
 archives, their licenses, reports and the intermediate files on the PC.
 Retain attribution and license notices with any distribution. Local search,
@@ -73,8 +73,22 @@ JPZ1 uses the JPN1 row layout below. The offset points to a ZIP local header.
 The CRC and compressed length replace the two metadata checksums. Each
 member named XXXX-YYYY uses DEFLATE with no extra fields or data descriptor.
 It contains the index, bounds and geometry without inter-section padding.
-The CardputerOS build uses net/tls/inflate.h to decode the current cell and
-its neighbours into RAM, checking size and CRC before rendering. Geometry
+The CardputerOS build uses net/tls/inflate.h. Initially it decodes the
+central cell and any neighbours intersecting the padded, rotated viewport.
+After presentation the worker warms the remaining neighbours, starting
+with the nearest edge. Index rows are translated only for mounted cells.
+The draw list retains source order and covers an extra 128 m on each side.
+It is rebuilt when its coverage is exceeded, zoom changes or the mounted
+set changes. Final clipping and validation still run for the actual view.
+
+The optional japan.edg sidecar has a 16-byte little-endian header (JPE1,
+row count, JPZ1 body CRC32, sidecar body CRC32) and two bytes per row in
+catalogue order. These are east/west and north/south overhang bounds in 4 m
+units. 255 means consider the axis unconditionally. The converter bounds
+GEO2 chunk rectangles and B3D2 radii, including projection rounding. An
+absent, stale or corrupt sidecar falls back to a 368 m margin based on the
+2026 national release. Regenerate the sidecar with any replacement dataset.
+ Geometry
 is capped at 16 MiB per cell and 80 MiB per active view. The session cache
 retains up to 24 cells and 96 MiB including metadata and in-flight output.
 The national index, view-local records and temporary compressed input are
@@ -83,7 +97,6 @@ of last use. Each remount builds its own translated indices and bounds.
 
 Within 900 m of an approaching boundary the map uses the world-space
 pan or fix delta to queue the next strip of three cells (five diagonally).
-A new view within 128 m of an edge can start before the first movement.
 A single low-priority worker sleeps when its queue is empty. Turning
 replaces queued requests. A matching foreground read joins an active
 decode. A failed prefetch never publishes partial data. Closing Maps
@@ -97,6 +110,6 @@ u32 shard, byte offset, entry count, payload bytes, index CRC32, bounds CRC32
 and a mask of the contributing road regions. Each 4 KiB aligned cell has
 32-byte CMP1 index entries, 6-byte bounds per entry, padding to a page and
 page-aligned geometry. Layer 7 uses level 255 for a single shared B3D2 copy.
-The renderer loads a cell and nearby borders, reading geometry by page.
+For uncompressed JPN1 the renderer reads geometry by page.
 Buildings beyond the neighbour margin or the per-view cache budget can drop
 out at wider zooms. A missing or unreadable neighbour can show No Data.

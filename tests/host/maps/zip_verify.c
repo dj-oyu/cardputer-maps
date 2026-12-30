@@ -161,6 +161,60 @@ static void check_direction(int dx,int dy,unsigned expected)
     zip_clear();
 }
 
+static void check_warm(void)
+{
+    unsigned before=decoded;
+    u8 *data;
+    assert(zip_acquire(jp_find(CX,CY),&data));
+    zip_warm(CX,CY);
+    assert(zip_jobs.count==8);
+    zip_prioritize(jp_find(CX+1,CY));
+    assert(zip_jobs.pending[7]==jp_find(CX+1,CY));
+    zip_predict(CX,CY,1,1);
+    assert(zip_jobs.count==13);
+    assert(zip_jobs.pending[12]==jp_find(CX+1,CY+1));
+    /* Reverse before the first decode; only the west strip should survive. */
+    zip_predict(CX,CY,-1,0);
+    assert(zip_jobs.count==11);
+    assert(zip_jobs.pending[10]==jp_find(CX-1,CY));
+    zip_warm(CX,CY);
+    assert(zip_jobs.count==11);
+    drain();
+    assert(decoded-before==12);
+    for (int j=-1;j<=1;j++)
+        for (int i=-2;i<=1;i++)
+            assert(zip_cached(jp_find(CX+i,CY+j)));
+    zip_predict(CX,CY,0,0);
+    zip_warm(CX,CY);
+    assert(!zip_jobs.count);
+    zip_release(data);
+    zip_stop();
+    zip_clear();
+
+    /* A miss or an eviction must not create a continuous decompression
+     * loop. The foreground can still fetch a cell after a failed prefetch. */
+    before=decoded;
+    bad_crc=true;
+    zip_predict(CX,CY,1,1);
+    zip_warm(CX,CY);
+    assert(zip_jobs.count==14);
+    drain();
+    bad_crc=false;
+    assert(decoded-before==14 && !zip_used);
+    zip_predict(CX,CY,0,0);
+    zip_predict(CX,CY,1,1);
+    assert(!zip_jobs.count);
+    assert(zip_acquire(jp_find(CX,CY),&data));
+    zip_release(data);
+    zip_warm(CX+1,CY);
+    assert(zip_jobs.count==8);
+    zip_predict(0,0,0,0);
+    assert(!zip_jobs.count);
+    zip_stop();
+    assert(decoded-before==15);
+    zip_clear();
+}
+
 static void check_limits(void)
 {
     u8 *pins[6]={0};
@@ -229,6 +283,7 @@ int main(void)
     check_direction(-1,0,3);
     check_direction(0,1,3);
     check_direction(1,-1,5);
+    check_warm();
     check_limits();
     check_race(false);
     check_race(true);

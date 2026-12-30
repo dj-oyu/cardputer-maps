@@ -36,3 +36,6 @@ build/maps-host/city_verify
 ${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -pthread \
     -Iinclude -Iapps/maps tests/host/maps/zip_verify.c -o build/maps-host/zip_verify
 build/maps-host/zip_verify
+
+${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -Iinclude -Iapps/maps tests/host/maps/zip_view_verify.c apps/maps/view.c -lm -o build/maps-host/zip_view_verify
+build/maps-host/zip_view_verify

@@ -647,6 +647,7 @@ static void maps_main(void *arg)
         else if (cz_map_region_active()) cz_map_region_draw(&nav,receiving,browsing(),hud);
         else draw(rate,paused);
         cz_gfx_present();
+        cz_map_after_present();
         cz_ui_event_t ev;
         int type;
 wait_for_input:

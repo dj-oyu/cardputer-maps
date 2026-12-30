@@ -71,6 +71,10 @@ class Coverage(unittest.TestCase):
             japan_zip.build(result,dest,1)
             header=(dest/"japan.idx").read_bytes()
             self.assertEqual(header[:4],b"JPZ1")
+            edges=(dest/"japan.edg").read_bytes()
+            self.assertEqual(japan_zip.HEAD.unpack_from(edges),
+                (b"JPE1",1,zlib.crc32(header[16:]),zlib.crc32(edges[16:])))
+            self.assertEqual(len(edges),18)
             row=japan_zip.ROW.unpack_from(header,16)
             with zipfile.ZipFile(dest/"g000.zip") as z:
                 m=z.getinfo("5600-1400")

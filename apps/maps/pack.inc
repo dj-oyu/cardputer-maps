@@ -13,6 +13,19 @@ static u32 jp_mask;
 static u8 *jp_index;
 static unsigned jp_cells;
 static bool jp_zip;
+static u8 *jp_edges;
+
+/* JPE1 is optional and bound to the exact JPZ1 catalogue, including
+ * member checksums. A stale or missing file must not hide geometry. */
+static void jp_load_edges(unsigned n, u32 catalog_crc)
+{
+    u8 *p=cz_malloc(16+2*n);
+    if (p && read_exact_file("/sd/maps/japan/japan.edg",p,16+2*n) &&
+        !memcmp(p,"JPE1",4) && r32(p+4)==n && r32(p+8)==catalog_crc &&
+        r32(p+12)==crc(p+16,2*n))
+        jp_edges=p;
+    else cz_free(p);
+}
 static bool jp_load(void)
 {
     if (jp_index) return true;
@@ -27,6 +40,7 @@ static bool jp_load(void)
                 jp_index=p;
                 jp_cells=n;
                 jp_zip=!memcmp(h,"JPZ1",4);
+                if (jp_zip) jp_load_edges(n,r32(h+12));
             } else cz_free(p);
         }
     }
@@ -38,6 +52,8 @@ void cz_map_japan_close(void)
 {
     zip_stop();
     zip_clear();
+    cz_free(jp_edges);
+    jp_edges=NULL;
     cz_free(jp_index);
     jp_index=NULL;
     jp_cells=0;

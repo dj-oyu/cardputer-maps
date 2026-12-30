@@ -5,10 +5,21 @@
 static struct {
     cz_thread_t *thread;
     cz_waitq_t wake;
-    const u8 *pending[5], *running;
-    unsigned count;
-    bool stop;
+    /* Nine cells in the current square plus at most five in the next. */
+    const u8 *pending[14], *running;
+    unsigned count, attempted;
+    int x, y, dx, dy;
+    bool stop, warm;
 } zip_jobs;
+
+/* Every candidate is within a 5x5 square around the current centre. */
+static unsigned zip_job_bit(const u8 *r)
+{
+    unsigned id=r32(r);
+    int i=(int)(id&65535)-zip_jobs.x;
+    int j=(int)(id>>16)-zip_jobs.y;
+    return 1u<<((j+2)*5+i+2);
+}
 
 static void zip_worker(void *unused)
 {
@@ -18,6 +29,9 @@ static void zip_worker(void *unused)
             cz_waitq_wait(&zip_jobs.wake, -1);
         if (zip_jobs.stop) return;
         const u8 *row=zip_jobs.pending[--zip_jobs.count];
+        /* Never retry a failed or evicted speculative cell every frame.
+         * The demand path remains independent of this mask. */
+        zip_jobs.attempted|=zip_job_bit(row);
         zip_jobs.running=row;
         if (!zip_cached(row)) zip_prefetch(row);
         zip_jobs.running=NULL;
@@ -25,26 +39,42 @@ static void zip_worker(void *unused)
     }
 }
 
-static void zip_predict(int x, int y, int dx, int dy)
+static void zip_plan(int x,int y,int dx,int dy,bool warm)
 {
-    /* Replace unstarted requests immediately on reversal or cancellation.
-     * The one in-flight read can finish and remains useful on a return pan. */
+    bool same=x==zip_jobs.x && y==zip_jobs.y;
+    if (same && zip_jobs.dx==dx && zip_jobs.dy==dy && zip_jobs.warm==warm)
+        return;
     zip_jobs.count=0;
-    if ((!dx && !dy) || !jp_zip || !jp_index || zip_jobs.stop ||
+    if (!same) zip_jobs.attempted=0;
+    zip_jobs.x=x;
+    zip_jobs.y=y;
+    zip_jobs.dx=dx;
+    zip_jobs.dy=dy;
+    zip_jobs.warm=warm;
+    if ((!x && !y) || !jp_zip || !jp_index || zip_jobs.stop ||
         dx < -1 || dx > 1 || dy < -1 || dy > 1) return;
 
-    /* Visit the far corners first so the LIFO worker starts with the
-     * cells straight ahead of the new centre. */
-    for (int distance=2;distance>=1;--distance) {
-        for (int j=-1;j<=1;++j) {
-            for (int i=-1;i<=1;++i) {
-                if (i*i+j*j!=distance) continue;
-                int a=dx+i, b=dy+j;
-                if (a>=-1 && a<=1 && b>=-1 && b<=1) continue;
-                const u8 *row=jp_find(x+a,y+b);
-                if (row && row!=zip_jobs.running && !zip_cached(row))
-                    zip_jobs.pending[zip_jobs.count++]=row;
+    /* Nearest to the predicted centre first, then the remaining neighbours.
+     * Both squares are traversed once as a union. The worker pops from the
+     * end, so insert the farthest cells first. */
+    unsigned priority[14];
+    for (int j=-2;j<=2;j++) {
+        for (int i=-2;i<=2;i++) {
+            int a=i-dx,b=j-dy;
+            bool local=i>=-1 && i<=1 && j>=-1 && j<=1;
+            if (local ? !warm : (a < -1 || a > 1 || b < -1 || b > 1)) continue;
+            const u8 *row=jp_find(x+i,y+j);
+            if (!row || row==zip_jobs.running || zip_cached(row) ||
+                (zip_jobs.attempted & zip_job_bit(row))) continue;
+            unsigned rank=a*a+b*b;
+            unsigned k=zip_jobs.count++;
+            while (k && priority[k-1]<rank) {
+                priority[k]=priority[k-1];
+                zip_jobs.pending[k]=zip_jobs.pending[k-1];
+                --k;
             }
+            priority[k]=rank;
+            zip_jobs.pending[k]=row;
         }
     }
     if (!zip_jobs.count) return;
@@ -57,6 +87,29 @@ static void zip_predict(int x, int y, int dx, int dy)
         }
     }
     cz_waitq_wake_one(&zip_jobs.wake);
+}
+
+static void zip_predict(int x,int y,int dx,int dy)
+{
+    /* A neutral heading keeps the warm-up. Zero coordinates cancel it. */
+    zip_plan(x,y,dx,dy,zip_jobs.warm && x==zip_jobs.x && y==zip_jobs.y);
+}
+
+static void zip_warm(int x,int y)
+{
+    bool same=x==zip_jobs.x && y==zip_jobs.y;
+    zip_plan(x,y,same ? zip_jobs.dx : 0,same ? zip_jobs.dy : 0,true);
+}
+
+static void zip_prioritize(const u8 *row)
+{
+    for (unsigned k=0;k<zip_jobs.count;k++) {
+        if (zip_jobs.pending[k]!=row) continue;
+        unsigned last=zip_jobs.count-1;
+        zip_jobs.pending[k]=zip_jobs.pending[last];
+        zip_jobs.pending[last]=row;
+        break;
+    }
 }
 
 static void zip_stop(void)

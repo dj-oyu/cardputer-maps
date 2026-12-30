@@ -225,6 +225,34 @@ static void check_neighbours(void)
     sd_stream_close();
 }
 
+static void check_visible_rows(void)
+{
+    u8 records[3*32]={0}, bounds[3*6]={0};
+    idx=records;
+    chunk_bounds=bounds;
+    jp_data[0]=records;
+    for (int i=0;i<3;i++) idx[32*i+8]=7;
+    put32(bounds+6,1000);
+    put32(bounds+12,300);
+    cz_map_view.mpp=1;
+    cz_map_point_t d={180,90};
+    visible_prepare(3,(cz_map_point_t){0,0},d);
+    assert(visible_count==2 && visible_index(0)==0 && visible_index(1)==2);
+    visible_prepare(3,(cz_map_point_t){120,0},d);
+    assert(visible_center.east==0 && visible_count==2);
+    visible_prepare(3,(cz_map_point_t){1000,0},d);
+    assert(visible_count==1 && visible_index(0)==1);
+    visible_reset();
+    put32(bounds+6,0);
+    visible_prepare(3,(cz_map_point_t){1000,0},d);
+    assert(!visible_count);
+    jp_data[0]=NULL;
+    visible_prepare(3,(cz_map_point_t){0,0},d);
+    assert(visible_count==3 && visible_index(1)==1);
+    visible_reset();
+    idx=chunk_bounds=NULL;
+}
+
 int main(void)
 {
     pack = &packs[0];
@@ -233,6 +261,7 @@ int main(void)
     check_order(65535);
     check_validation();
     check_neighbours();
+    check_visible_rows();
     puts("Maps stable building order and page validation lifetime passed");
     return 0;
 }
