@@ -95,6 +95,17 @@ The national index, view-local records and temporary compressed input are
 separate. Mounted cells stay pinned. Unpinned cells are evicted in order
 of last use, preferring to retain the next walking cell when possible. Each remount builds its own translated indices and bounds.
 
+JPZ1 keeps one byte per source row inside the 96 MiB cache budget. A row
+starts unchecked. Its first use must pass range, CRC, layer, record and
+index checks. Only then does the renderer save the pass mask (bits 0–6)
+and mark it valid (bit 7). A view maps back to the immutable cell and
+original row using a 16-bit row number, even when a neighbour filter has
+skipped earlier records. A hit still requires a readable stream range.
+Eviction discards the results with the inflated bytes. If the row-number
+table cannot be allocated, drawing validates every selected row directly.
+File-backed streams keep their per-mount revision checks. The on-card
+format is unchanged.
+
 Within 900 m of an approaching boundary the map uses the world-space
 pan or fix delta to queue the next strip of three cells (five diagonally).
 A low-priority thread on core 0 sleeps when its queue is empty. It reads

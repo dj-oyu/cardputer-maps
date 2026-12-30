@@ -226,6 +226,53 @@ static void check_neighbours(void)
     sd_stream_close();
 }
 
+static void check_zip_validation(void)
+{
+    /* A border mount omits two rows before this chunk. The next mount
+     * makes the same cell central and the source row moves to index 2. */
+    u8 payload[PAGE_SIZE+3]={0}, other[PAGE_SIZE+3]={0};
+    u8 records[3*32]={0}, passes[3]={0};
+    u16 origin[3]={2,1,2};
+    zip_rows=origin;
+    validated=NULL;
+    idx=records;
+    draw_passes=passes;
+    init_crc();
+    memcpy(payload,"GEO2",4);
+    payload[4]=1;
+    payload[18]=5;
+    idx[8]=1;
+    idx[11]=1;
+    put32(idx+20,MAP_CELL_BYTES);
+    put32(idx+24,LENGTH);
+    put32(idx+28,crc(payload,LENGTH));
+    neighbours[0].size=neighbours[1].size=PAGE_SIZE;
+    jp_data[0]=other;
+    jp_data[1]=payload;
+    assert(sd_stream_ram(neighbours,jp_data));
+    sd_stream_begin();
+    assert(sd_stream_prepare());
+    assert(validate_selected(0) && passes[0]==16);
+    assert(payload[PAGE_SIZE+2]==(128|16) && !payload[PAGE_SIZE]);
+    sd_stream_close();
+    jp_data[0]=payload;
+    jp_data[1]=other;
+    memcpy(idx+64,idx,32);
+    idx[64+11]=0;
+    put32(idx+64+20,0);
+    assert(sd_stream_ram(neighbours,jp_data));
+    sd_stream_begin();
+    assert(!validate_selected(2)); /* no hits before the stream is ready */
+    assert(sd_stream_prepare());
+    assert(validate_selected(2) && passes[2]==16);
+    assert(!validate_selected(0) && !other[PAGE_SIZE+2]);
+    sd_stream_close();
+    memset(neighbours,0,sizeof neighbours);
+    jp_data[0]=jp_data[1]=NULL;
+    zip_rows=NULL;
+    draw_passes=idx=NULL;
+}
+
 static void check_visible_rows(void)
 {
     u8 records[3*32]={0}, bounds[3*6]={0};
@@ -319,6 +366,20 @@ int main(void)
     check_order(65535);
     check_validation();
     check_neighbours();
+    /* The packed Morton byte has only 256 possible values. */
+    city_pack_t temp={0};
+    city_pack_t *saved=pack;
+    pack=&temp;
+    for (int code=0;code<256;code++) for(int axis=0;axis<2;axis++) {
+        u8 row[32]={0};
+        row[10]=code;
+        int lane=0;
+        for(int k=0;k<4;k++) lane|=((code>>(2*k+axis))&1)<<k;
+        int shift=active==NATIONAL ? (axis?shift_y[0]:shift_x[0]) : 0;
+        assert(chunk_origin(row,axis)==lane*2048+shift);
+    }
+    pack=saved;
+    check_zip_validation();
     check_visible_rows();
     puts("Maps stable building order and page validation lifetime passed");
     return 0;

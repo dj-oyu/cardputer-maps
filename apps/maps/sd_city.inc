@@ -4,6 +4,9 @@ static bool *selected;
 static u8 *draw_passes;
 static u16 *building_order;
 static u64 *validated;
+/* ZIP rows can change slot, order and bounds between frames. Keep their
+ * source row number (including rows skipped by the neighbour filter). */
+static u16 *zip_rows;
 static cz_file_t *city_file;
 static unsigned stream_mode = 2, prepare_us, visible_chunks, building_triangles, stream_failures,
                 dma_seen;
@@ -78,6 +81,8 @@ static void close_stream(void) {
     memset(neighbours,0,sizeof neighbours);
     cz_free(validated);
     validated = NULL;
+    cz_free(zip_rows);
+    zip_rows=NULL;
     cz_free(idx);
     idx = chunk_bounds = NULL;
     city_file = NULL;
@@ -147,12 +152,13 @@ static bool append_cell(const u8 *r, int dx, int dy, unsigned *used)
         }
         if (*used>=65535) goto fail;
         u8 *dst=idx+32*(*used), *bounds=chunk_bounds+6*(*used);
-        memcpy(dst,q,32);
+        __builtin_memcpy(dst,q,32);
         dst[11]=(u8)slot;
+        if (zip_rows) zip_rows[*used]=(u16)i;
         off+=slot*MAP_CELL_BYTES;
-        memcpy(dst+20,&off,4);
-        memcpy(bounds,b,6);
-        if (shifted) memcpy(bounds,xy,4);
+        __builtin_memcpy(dst+20,&off,4);
+        __builtin_memcpy(bounds,b,6);
+        if (shifted) __builtin_memcpy(bounds,xy,4);
         ++*used;
     }
     neighbours[slot]=(sd_cell_t){file,base,bytes};
@@ -176,6 +182,7 @@ static bool mount_stream(void) {
         idx=cz_malloc(44u*65535);
         if (!idx) return false;
         chunk_bounds=idx+32u*65535;
+        if (jp_zip) zip_rows=cz_malloc(65535u*sizeof(*zip_rows));
         if (!append_cell(jp_find(x,y),0,0,&n)) goto bad;
         city_file=neighbours[0].file;
         if (jp_zip) {
@@ -192,7 +199,7 @@ static bool mount_stream(void) {
         selected=(bool *)(idx+38u*65535);
         draw_passes=idx+39u*65535;
         building_order=(u16 *)(void *)(idx+40u*65535);
-        validated=cz_calloc(jp_zip ? 65535 : n,sizeof(*validated));
+        if (!jp_zip) validated=cz_calloc(n,sizeof(*validated));
         stream_buildings=false;
         for (unsigned i=0;i<n;i++) if (idx[32*i+8]==7) stream_buildings=true;
         if (jp_zip) {
@@ -238,17 +245,17 @@ bad:
     return false;
 }
 static int chunk_origin(const u8 *q, int a) {
-    int v = 0;
-    for (int k = 0; k < 4; k++)
-        v |= ((q[10] >> (2 * k + a)) & 1) << k;
+    /* Extract the even or odd lane of the interleaved tile number. */
+    unsigned bits = (q[10] >> a) & 0x55u;
+    bits = (bits | (bits >> 1)) & 0x33u;
+    int v = (int)((bits | (bits >> 2)) & 15u);
     return (int)r32(q + a * 4) * 32768 + v * 2048 - (a ? pack->y : pack->x) +
            (active==NATIONAL ? (a ? shift_y[q[11]] : shift_x[q[11]]) : 0);
 }
 
 static bool in_view(unsigned i, bool city, cz_map_point_t c, cz_map_point_t d) {
     u8 *q = idx + 32 * i;
-    int x = chunk_origin(q, 0) / 8, y = chunk_origin(q, 1) / 8, z = 256;
-    int pad = q[8] == 2 ? 16 * cz_map_mpp4(cz_map_view.mpp) : 2;
+    int x,y,z,pad;
     if (q[8] == 7) {
         if (!city)
             return false;
@@ -256,6 +263,11 @@ static bool in_view(unsigned i, bool city, cz_map_point_t c, cz_map_point_t d) {
         y = (i16)r16(chunk_bounds + 6 * i + 2);
         z = 0;
         pad = r16(chunk_bounds + 6 * i + 4);
+    } else {
+        x = chunk_origin(q, 0) / 8;
+        y = chunk_origin(q, 1) / 8;
+        z = 256;
+        pad = q[8] == 2 ? 16 * cz_map_mpp4(cz_map_view.mpp) : 2;
     }
     if (x > c.east + d.east + pad || x + z < c.east - d.east - pad ||
         y > c.north + d.north + pad || y + z < c.north - d.north - pad)
@@ -438,6 +450,19 @@ static bool validate_selected(unsigned i) {
     const u8 *q = idx + 32*i;
     u32 offset = r32(q + 20), len = r32(q + 24);
     u64 revision = 0;
+    u8 *proof=NULL;
+    if (zip_rows) {
+        /* Only JPZ1 uses this path. Its view-local slot and translated
+         * offset never change the bytes, CRC, layer or validation origin.
+         * Bits 0..6 encode road/building passes; bit 7 means checked. */
+        if (!sd_stream_revision(offset,len)) return false;
+        unsigned slot=q[11];
+        proof=jp_data[slot]+neighbours[slot].size+zip_rows[i];
+        if (*proof) {
+            draw_passes[i]=*proof & 127;
+            return true;
+        }
+    }
     if (validated) {
         revision = sd_stream_revision(offset, len);
         if (!revision)
@@ -448,6 +473,7 @@ static bool validate_selected(unsigned i) {
     }
     if (!validate_chunk(i, sd_stream_data(offset, len), len))
         return false;
+    if (proof) *proof=128|draw_passes[i];
     if (validated)
         validated[i] = revision;
     return true;

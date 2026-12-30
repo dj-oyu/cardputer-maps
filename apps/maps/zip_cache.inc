@@ -103,7 +103,9 @@ static const u8 *zip_acquire(const u8 *r,u8 **payload)
             r32(r+8)>0x50000000u) return NULL;
         unsigned split=(38*n+15u)&~15u;
         zip_stats.misses++;
-        e=zip_reserve(split+size);
+        /* Each unpacked cell owns one proof byte per original row, outside
+         * the inflated data and charged to the same eviction budget. */
+        e=zip_reserve(split+size+n);
         if (!e) {
             zip_stats.failures++;
             return NULL;
@@ -121,7 +123,10 @@ static const u8 *zip_acquire(const u8 *r,u8 **payload)
                zip_cell(file,e->row,e->meta,e->meta+split);
             cz_close(file);
         }
-        if (ok) e->payload=e->meta+split;
+        if (ok) {
+            e->payload=e->meta+split;
+            memset(e->payload+size,0,n);
+        }
         e->loading=false;
         if (e->pins>1) cz_waitq_wake_all(&e->ready);
         if (!ok) {

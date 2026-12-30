@@ -126,7 +126,9 @@ static void check_cache(void)
     unsigned before=decoded;
     const u8 *m=zip_acquire(r,&a);
     assert(m && a && zip_cached(r));
-    assert(zip_acquire(r,&b)==m && b==a);
+    assert(!a[4096] && zip_used==48+4096+1);
+    a[4096]=128|16;
+    assert(zip_acquire(r,&b)==m && b==a && b[4096]==(128|16));
     zip_release(b);
     assert(decoded==before+1);
     for (unsigned i=1;i<SIDE*SIDE;i++) {
@@ -137,6 +139,9 @@ static void check_cache(void)
     zip_release(a);
     zip_clear();
     assert(!zip_cached(r) && opens==closes);
+    assert(zip_acquire(r,&a) && !a[4096]);
+    zip_release(a);
+    zip_clear();
 }
 
 static void drain(void)
