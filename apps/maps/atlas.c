@@ -1,19 +1,15 @@
 #include "atlas.h"
 
-static const cz_map_point_t town[] = {
-    {0,0}, {220,0}, {360,140}, {600,140}, {600,400}, {220,400},
-    {0,180}, {-300,180}, {-500,-20}, {-500,-300}, {-160,-300}, {0,-140}, {0,0}
-};
-const cz_map_point_t *cz_map_route = town;
-unsigned cz_map_route_count = CZ_ARRAY_SIZE(town);
+const cz_map_point_t *cz_map_route;
+unsigned cz_map_route_count;
 static cz_map_point_t walk[128];
 
 bool cz_map_tokyo(void) { return cz_map_route == walk; }
 
 void cz_map_default(void)
 {
-    cz_map_route = town;
-    cz_map_route_count = CZ_ARRAY_SIZE(town);
+    cz_map_route = NULL;
+    cz_map_route_count = 0;
 }
 
 static int coord(const u8 *p)

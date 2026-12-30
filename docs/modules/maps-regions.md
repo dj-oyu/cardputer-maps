@@ -11,11 +11,11 @@ boundaries, populated places, roads and railroads. Generalization omits
 small islands, minor roads and labels. The national view rotates the
 archipelago clockwise to fit the LCD. Regional views are north-up.
 
-Use M to choose a map, J for Japan, K for Kanto or B for Hokkaido. In an
+Use M to choose a map. In an
 overview press S to inspect Sapporo Station. Press S there again to search
 near the cursor. I/O change scale and the arrows pan. Enter returns to
-the simulated fix. Esc restores the local view. Tokyo remains the receiver
-origin even while browsing Hokkaido. The A marker is a planning origin, independent of GNSS. Move the cursor
+the local view in follow mode. Esc restores the local view. The
+regional overview does not change the receiver origin. The A marker is a planning origin, independent of GNSS. Move the cursor
 and press A to change it. Search or use W for the destination. D fits
 the path and L shows bends. Use V to choose a search backend in either city.
 
@@ -51,6 +51,10 @@ origin is 43.0686 N, 141.3509 E with 81,460 east and 110,940 north metres
 per degree. The Tokyo graph, trip and pin always use the Tokyo origin.
 
 ## Before a stable national street format
+
+See the [SD storage design study](maps-storage.md) for the proposed catalogue,
+tile geometry, POI search and routing contracts. The following items still
+require implementation and validation.
 
 * Move area IDs, projections, bounds and available layers into a versioned
   catalogue shared by converters and readers.

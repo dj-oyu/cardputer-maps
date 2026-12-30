@@ -1,12 +1,12 @@
 """Offline navigation under the virtual receiver."""
 import time
 
-from czlib import test, check, image_diff
+from czlib import test, check, image_diff, read_png
 
 
 @test("maps", "ui")
 def ui_maps(ctx):
-    """Observe movement, loss, reacquisition, pan, pin and help."""
+    """Check that an empty SD stays in the no-data state."""
     g = ctx.guest("ui-maps", sd=ctx.sd_image("ui"))
     g.start()
     try:
@@ -25,27 +25,17 @@ def ui_maps(ctx):
             return path
 
         start = capture("start")
-        time.sleep(1.5)
-        moved = capture("move", "SPACE")
-        check(image_diff(start, moved) > .02, "no visible movement")
-        lost = capture("lost", "g", "n", "n", "n")
-        fixed = capture("fixed", "g")
-        check(image_diff(lost, fixed) > .005, "no reacquisition")
-        pin = capture("pin", "i", "RIGHT", "w")
-        follow = capture("follow", "ENTER")
-        check(image_diff(pin, follow) > .02, "did not recenter")
-        capture("detail", "i")
-        rotated = capture("heading", "u")
-        back = capture("north", "u")
-        check(image_diff(rotated, back) > .05, "course-up view unchanged")
-        capture("help", "h")
-        capture("overview", "ESC", "o", "o", "o")
+        idle = capture("no-data", "RIGHT", "i", "s", "w", "g")
+        check(image_diff(start, idle) < .01, "empty map acquired a simulated position")
+        menu = capture("no-packs", "a")
+        check(image_diff(idle, menu) > .002, "missing packs were not reported")
+        time.sleep(1.6)
         g.key("ESC")
         time.sleep(.5)
         check(not g.faulted(), f"fault: {g.faulted()}")
     finally:
         g.stop()
-    return "simulated receiver, pan, zoom and pin"
+    return "empty SD, no simulated map or search results"
 
 
 @test("maps-tokyo", "ui")
@@ -82,18 +72,21 @@ def ui_tokyo(ctx):
             path = ctx.artifact("tokyo-" + name + ".png")
             g.shot(path)
             return path
+        def check_projection(name, before):
+            # Restore north after a manual turn on maps that support rotation.
+            shot(name + "-turn", "q")
+            after = shot(name + "-restored", "0")
+            check(image_diff(before, after) < .01, name + " changed after north reset")
+
         flat = shot("flat", "SPACE")
         if os.environ.get("CZ_MAPS_JAPAN"):
             shot("regions", "m")
             japan = shot("japan", "ENTER")
-            kanto = shot("kanto", "k")
-            north = shot("hokkaido", "b")
+            kanto = shot("kanto", "m", "DOWN", "ENTER")
+            north = shot("hokkaido", "m", "DOWN", "ENTER")
             check(image_diff(japan, kanto) > .1 and image_diff(kanto, north) > .1, "atlas switch failed")
             local = shot("sapporo", "s")
-            simd = shot("sapporo-neon", "q")
-            check(image_diff(local,simd) < .01, "Sapporo NEON street mismatch")
-            shot("sapporo-fallback", "q")
-            time.sleep(1.7)
+            check_projection("sapporo", local)
             shot("sapporo-cafe", "s", "c", "a", "f", "e", "ENTER")
             preview = shot("sapporo-pin", "ENTER")
             cleared = shot("sapporo-clear", "w")
@@ -103,26 +96,18 @@ def ui_tokyo(ctx):
             check(image_diff(cleared, planned) > .02, "no Sapporo route preview")
             shot("sapporo-steps", "l")
             shot("sapporo-bend", "DOWN", "ENTER")
-            shot("kanto-back", "k")
-            shot("north-back", "b")
+            shot("kanto-back", "m", *(["UP"] * 8), "ENTER")
+            shot("north-back", "m", "DOWN", "ENTER")
             back = shot("gps", "ENTER")
             check(image_diff(flat, back) < .05, "Tokyo position lost")
         shot("roads-render", "4")
         time.sleep(1.2)
         shot("nearby", "s", "ENTER")
-        shot("nearby-back", "ESC", "ESC")
-        simd = shot("roads-neon", "q")
-        check(image_diff(flat,simd) < .01, "Tokyo NEON street mismatch")
-        shot("roads-fallback", "q")
-        time.sleep(1.7)
+        roads = shot("nearby-back", "ESC", "ESC")
+        check_projection("roads", roads)
         towers = shot("towers", "3")
-        check(image_diff(flat, towers) > .02, "PLATEAU layer missing")
-        neon = shot("project-neon", "q")
-        check(image_diff(towers,neon) < .01, "NEON buildings diverged")
-        shot("project-qpu-fallback", "q")
-        time.sleep(1.7)
-        fallback = shot("project-cpu")
-        check(image_diff(towers,fallback) < .01, "QPU fallback changed buildings")
+        check(image_diff(roads, towers) > .02, "PLATEAU layer missing")
+        check_projection("towers", towers)
         tilted = shot("heading", "u")
         check(image_diff(towers, tilted) > .05, "Tokyo rotation missing")
         shot("close", "u", "i")
@@ -147,16 +132,16 @@ def ui_tokyo(ctx):
         time.sleep(1)
         shot("arrival")
         shot("restart", "r", "SPACE")
-        shot("save-name", "RIGHT", "y", "ENTER", "p", "a", "r", "k")
+        shot("save-name", "RIGHT", "b", "a", "p", "a", "r", "k")
         shot("saved-location", "ENTER")
         time.sleep(1.2)
-        saved = shot("saved", "ENTER", "y", "DOWN")
-        restored = shot("restored", "ENTER", "ENTER")
+        saved = shot("saved", "ESC", "b")
+        restored = shot("restored", "ENTER")
         check(image_diff(saved, restored) > .05, "saved destination not restored")
-        shot("remove", "y", "DOWN", "ENTER", "DOWN", "ENTER")
+        shot("remove", "b", "d")
         shot("removed", "ENTER")
         time.sleep(1.2)
-        shot("modes", "v")
+        shot("modes", "ESC", "v")
         shot("vector", "ESC", "s", "s", "n", "a", "c", "k", "ENTER")
         g.key("ENTER")
         time.sleep(.4)

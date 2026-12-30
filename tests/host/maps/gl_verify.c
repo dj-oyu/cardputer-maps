@@ -1,143 +1,161 @@
-/* Check the GL stream without a device. */
-#include "buildings.h"
-#include "map_gl.h"
-#include <cz/gl.h>
+/* A strict recorder for the public GL calls. No simulated rasterizer. */
 #include <assert.h>
-#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <cz/gl.h>
+#include "map_gl.h"
 
-static float stream[MAP_GL_QUADS*6*5];
-static u16 surface[320*106];
-static bool active, mapped, fail_map, fail_draw;
-static int clears, waits, draws, tris, last_tris, destroyed;
-static cz_gl_ctx_t *ctx;
+struct cz_gl_ctx { int unused; };
+static cz_gl_ctx_t token;
+static bool open, frame, cleared, active, projected, enabled;
+static unsigned attached, next_program, current_program;
+float camera[3], offset[4];
+int frames, presents, vertices, creates, destroys, links;
+bool fail_create, fail_present, fail_shader, fail_link;
+map_corner_t points[6];
+unsigned color;
 
-cz_gl_ctx_t *cz_gl_create(int w, int h)
+cz_gl_ctx_t *cz_gl_create_layer(int w, int h)
 {
-    assert(!ctx && w == 320 && h == 106);
-    return ctx = (cz_gl_ctx_t *)surface;
+    assert(!open && w == 320 && h == 158);
+    if (fail_create) return NULL;
+    open = true;
+    creates++;
+    return &token;
 }
-static bool pending;
-cz_gl_ctx_t *cz_gl_create_cached(int w, int h) { return cz_gl_create(w,h); }
-void cz_yield(void) { assert(pending); }
-cz_gl_fence_t cz_gl_submit(cz_gl_ctx_t *c)
+
+void cz_gl_destroy(cz_gl_ctx_t *ctx)
 {
-    assert(c == ctx && active && !pending && !mapped);
-    pending = true;
-    active = false;
+    assert(open && ctx == &token);
+    active = projected = enabled = open = frame = false;
+    attached = next_program = current_program = 0;
+    destroys++;
+}
+
+unsigned glCreateProgram(void) { assert(open && next_program < 2); attached = 0; return 3 + next_program++; }
+unsigned glCreateShader(int type)
+{
+    assert(type == GL_VERTEX_SHADER || type == GL_FRAGMENT_SHADER);
+    return type == GL_VERTEX_SHADER ? 1 : 2;
+}
+void glShaderSource(unsigned id, int n, const char *const *src, const int *length)
+{
+    assert(n == 1 && !length && strstr(*src, "void main()"));
+    assert(strstr(*src, id == 1 ? "gl_Position" : "gl_FragColor"));
+    if (id == 1 && strstr(*src,"attribute vec3 pos")) {
+        /* The projected GL fast path compares the binary32 constants. */
+        const char *scale = strstr(*src, "d*vec2(");
+        assert(scale);
+        char *end;
+        assert(strtof(scale + 7, &end) == 2.f/320 && *end == ',');
+        assert(strtof(end + 1, NULL) == 2.f/158);
+    }
+}
+void glCompileShader(unsigned id) { assert(id == 1 || id == 2); }
+void glGetShaderiv(unsigned id, int pname, int *out)
+{
+    assert(pname == GL_COMPILE_STATUS);
+    *out = !(fail_shader && id == 2);
+}
+void glAttachShader(unsigned p, unsigned id) { assert((p == 3 || p == 4)); attached |= id; }
+void glDeleteShader(unsigned id) { assert(id == 1 || id == 2); }
+void glBindAttribLocation(unsigned p, unsigned i, const char *name)
+{
+    assert((p == 3 || p == 4) && i < 2 && !strcmp(name, i ? "color" : "pos"));
+}
+void glLinkProgram(unsigned p) { assert((p == 3 || p == 4) && attached == 3); links++; }
+void glGetProgramiv(unsigned p, int pname, int *out)
+{
+    assert((p == 3 || p == 4) && pname == GL_LINK_STATUS);
+    *out = !fail_link;
+}
+void glUseProgram(unsigned p) { assert((p == 3 || p == 4)); current_program = p; active = true; }
+int glGetUniformLocation(unsigned p, const char *name)
+{
+    if (p == 4) {
+        if (!strcmp(name, "camera")) return 8;
+        assert(!strcmp(name, "offset"));
+        return 9;
+    }
+    assert(p == 3 && !strcmp(name, "mvp"));
     return 7;
 }
-int cz_gl_fence_wait(cz_gl_fence_t f, int ms)
+void glUniform3f(int loc, float x, float y, float z)
 {
-    assert(pending && f == 7 && ms == -1);
-    pending = false;
-    ++waits;
-    return 0;
+    assert(frame && current_program == 4 && loc == 8);
+    camera[0] = x; camera[1] = y; camera[2] = z;
 }
-u32 cz_gl_triangles_last(cz_gl_ctx_t *c) { assert(c == ctx && !pending); return tris; }
-void cz_gl_destroy(cz_gl_ctx_t *c)
+void glUniform4f(int loc, float x, float y, float z, float w)
 {
-    assert(c == ctx && !active && !mapped);
-    ctx = NULL;
-    ++destroyed;
+    assert(frame && current_program == 4 && loc == 9);
+    offset[0] = x; offset[1] = y; offset[2] = z; offset[3] = w;
 }
-void cz_gl_bind(cz_gl_ctx_t *c) { assert(c == ctx); }
-int cz_gl_begin_frame_wait(cz_gl_ctx_t *c, int t)
+void glUniformMatrix4fv(int loc, int count, int transpose, const float *v)
 {
-    assert(c == ctx && t >= 0 && !active);
-    active = true;
-    tris = 0;
-    return 0;
+    assert(active && current_program == 3 && loc == 7 && count == 1 && !transpose);
+    const float projection[16] = {
+        [0] = 1.f/160, [5] = -1.f/79, [10] = -1, [12] = -1, [13] = 91.f/79, [15] = 1
+    };
+    for (int i = 0; i < 16; ++i) assert(v[i] == projection[i]);
+    projected = true;
 }
-int cz_gl_end_frame(cz_gl_ctx_t *c, u16 *dst)
-{
-    assert(c == ctx && active && !mapped && !dst);
-    active = false;
-    return fail_draw ? -1 : tris;
-}
-const u16 *cz_gl_output(cz_gl_ctx_t *c) { assert(c == ctx && !active); return surface; }
-unsigned glCreateProgram(void) { return 1; }
-unsigned glCreateShader(int t) { return t; }
-void glShaderSource(unsigned s, int n, const char *const *src, const int *len)
-{
-    assert(s && n == 1 && *src && !len);
-}
-void glCompileShader(unsigned s) { assert(s); }
-void glAttachShader(unsigned p, unsigned s) { assert(p && s); }
-void glDeleteShader(unsigned s) { assert(s); }
-void glBindAttribLocation(unsigned p, unsigned i, const char *n) { assert(p && i < 2 && n); }
-void glLinkProgram(unsigned p) { assert(p); }
-void glGetProgramiv(unsigned p, int key, int *ok) { assert(p && key == GL_LINK_STATUS); *ok = 1; }
-void glUseProgram(unsigned p) { assert(p); }
-int glGetUniformLocation(unsigned p, const char *n) { assert(p && n); return 0; }
-void glUniform2f(int l, float x, float y) { assert(!l && x == 1.f/2560 && y == 1.f/848); }
-void glDisable(int c) { assert(c == GL_CULL_FACE || c == GL_DEPTH_TEST); }
-void glClearColor(float r,float g,float b,float a) { assert(!r && !g && !b && a == 1); }
-void glGenBuffers(int n, u32 *v) { assert(n == 1); *v = 1; }
-void glBindBuffer(int t, u32 id) { assert(t == GL_ARRAY_BUFFER && id); }
-void glBufferData(int t, ptrdiff_t n, const void *p, int usage)
-{
-    assert(t == GL_ARRAY_BUFFER && n == sizeof(stream) && !p && usage == GL_STREAM_DRAW);
-}
-void glVertexAttribPointer(u32 i, int size, int type, bool norm, int stride, const void *p)
-{
-    assert(size == (i ? 3 : 2) && type == GL_FLOAT && !norm && stride == 20);
-    assert((uintptr_t)p == i*8);
-}
-void glEnableVertexAttribArray(u32 i) { assert(i < 2); }
+void glEnableVertexAttribArray(u32 i) { assert(i == 0); enabled = true; }
+void glDisable(int cap) { assert(cap == GL_CULL_FACE || cap == GL_DEPTH_TEST); }
+void glClearColor(float r,float g,float b,float a) { assert(!r && !g && !b && !a); }
 int glGetError(void) { return 0; }
-void *glMapBufferRange(int t, ptrdiff_t off, ptrdiff_t len, unsigned access)
-{
-    assert(!pending && !active && !mapped && t == GL_ARRAY_BUFFER && !off && len == sizeof(stream));
-    assert(access == GL_MAP_WRITE_BIT);
-    if (fail_map) return NULL;
-    mapped = true;
-    return stream;
-}
-bool glUnmapBuffer(int t) { assert(!active && t == GL_ARRAY_BUFFER && mapped); mapped = false; return true; }
-void glClear(u32 mask) { assert(active && mask == GL_COLOR_BUFFER_BIT); ++clears; }
-void glDrawArrays(int mode, int first, int count)
-{
-    assert(active && !mapped && mode == GL_TRIANGLES && !first && count % 6 == 0);
-    tris = count/3;
-    last_tris = tris;
-    draws++;
-}
-const u16 *test_gl_pixels(void) { return surface; }
 
-void test_gl(void)
+void cz_gl_begin_frame(cz_gl_ctx_t *ctx)
 {
-    cz_map_pixel_t a = {0,34}, b = {8,34};
-    assert(buildings_begin());
-    assert(road_quad(a,b,1,true));
-    assert((int)stream[0]+2560 == -8 && (int)stream[1]+848 == 8);
-    assert(stream[2] == 1 && stream[3] == 192/255.f && stream[4] == 89/255.f);
-    assert(buildings_flush() && draws == 1 && tris == 2);
-    for (int i=0; i<=MAP_GL_QUADS; ++i) assert(road_quad(a,b,1,false));
-    assert(draws == 2 && last_tris == MAP_GL_QUADS*2);
-    assert(buildings_flush() && draws == 3 && tris == 2);
-    assert(clears == 2);
-    assert(road_quad(a,b,1,false) && map_gl_kick() && pending);
-    assert(road_quad(a,b,1,true) && !pending && waits == 1);
-    assert(buildings_flush() && clears == 3);
-    fail_map = true;
-    assert(!road_quad(a,b,1,false) && !active && !ctx);
-    fail_map = false;
-    fail_draw = true;
-    assert(buildings_begin() && road_quad(a,b,1,false));
-    assert(!buildings_flush() && !active && !ctx);
-    assert(buildings_begin() && road_quad(a,b,1,false));
-    buildings_close();
-    assert(!active && !ctx && destroyed == 3);
-    fail_draw = false;
-    cz_map_pixel_t p[] = {{-1,32},{2,32},{2,35},{-1,35}};
-    assert(buildings_begin() && buildings_quad(p,255,127,0));
-    assert((int)stream[0]+2560 == -16 && (int)stream[1]+848 == -32);
-    assert(stream[2] == 1 && stream[3] == 127/255.f && !stream[4]);
-    assert(stream[0] == stream[15] && stream[10] == stream[20]);
-    assert(road_quad(a,a,3,true));
-    assert(stream[30] != stream[35] && stream[36] != stream[41]);
-    assert(buildings_flush() && buildings_flush());
-    p[0].x = 2048;
-    assert(!buildings_quad(p,255,127,0) && !ctx);
-    puts("Maps GL batch checks passed");
+    assert(open && ctx == &token && !frame && active && projected && enabled);
+    frame = true;
+    cleared = false;
+    vertices = 0;
+    frames++;
 }
+void glClear(u32 mask) { assert(frame && mask == GL_COLOR_BUFFER_BIT); cleared = true; }
+void glVertexAttrib4Nub(unsigned i, u8 r, u8 g, u8 b, u8 a)
+{
+    assert(frame && active && i == 1 && a == 255);
+    color = ((unsigned)r << 16) | ((unsigned)g << 8) | b;
+}
+bool cz_gl_present_layer(cz_gl_ctx_t *ctx, int x, int y)
+{
+    assert(ctx == &token && frame && x == 0 && y == 12);
+    frame = false;
+    presents++;
+    return !fail_present;
+}
+
+static const void *array;
+static int array_type;
+int pointers, elements, quads, flushes;
+void glVertexAttribPointer(u32 index, int n, int type, bool normalized, int stride, const void *p)
+{
+    assert(frame && enabled && !index && !normalized);
+    assert((current_program == 4 && type == GL_SHORT && n == 3 && stride == 6) ||
+           (current_program == 3 && type == GL_FLOAT && n == 2 && stride == sizeof(map_corner_t)));
+    array_type = type;
+    array = p;
+    if (type == GL_SHORT) pointers++;
+}
+void glDrawElements(int mode, int n, int type, const void *indices)
+{
+    assert(cleared && active && array && mode == GL_TRIANGLES && type == GL_UNSIGNED_SHORT);
+    assert(n == (array_type == GL_FLOAT ? 6 : 3));
+    const u8 *src = indices;
+    for (int i=0; i<n; ++i) {
+        unsigned index = src[2*i] + 256u * src[2*i + 1];
+        if (vertices < 6) {
+            if (array_type == GL_FLOAT) points[vertices] = ((const map_corner_t *)array)[index];
+            else {
+                i16 xyz[3];
+                memcpy(xyz, (const u8 *)array + 6 * index, sizeof(xyz));
+                points[vertices] = (map_corner_t){xyz[0], xyz[1]};
+            }
+        }
+        vertices++;
+    }
+    if (array_type == GL_SHORT) elements++;
+    else quads++;
+}
+void glFlush(void) { assert(frame); flushes++; }

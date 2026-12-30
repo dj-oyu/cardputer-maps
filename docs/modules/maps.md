@@ -1,24 +1,71 @@
 # Maps
 
-Launch with `app maps`. See [controls](../USAGE.md#maps). The receiver is always
-simulated. The CPU draws the base map. On hardware, the road and PLATEAU GPU layers use OpenGL.
-A mapped stream VBO holds up to 6,144 vertices with interleaved XY and RGB.
-A linked GLSL vertex shader transforms screen coordinates and the fragment
-shader writes the interpolated colour. Positions are centred and biased
-outwards by a quarter of one 12.4 unit so truncation in the VC4 viewport
-conversion preserves the intended subpixel coordinate. The road queue holds 511 segments (3,066 vertices).
-The last revision with the direct V3D reference was 9dc9241.
-On resident Tokyo data with CPU or NEON projection, the first full road
-queue can run asynchronously while the CPU prepares more geometry. A fence
-protects reuse of the target. The remaining roads and buildings share a
-draw when they fit. Subsequent draws retain the GPU colour buffer, so the
-CPU composites the finished overlay once. Tile reads, remote maps and QPU
-projection keep separate submission boundaries. This requires a CardputerOS
-kernel with `cz_gl_create_cached` and GL fence support. The cached 320x106 RGB565
-surface uses black as a transparency key. GPU buildings use opaque roofs and painter order. CPU mode uses translucent roofs
-and outlines. Submission failure redraws the whole layer on the CPU.
-There is no UART, radio, internet access or
-real location logging in the app.
+Launch with `app maps`. See [controls](../USAGE.md#maps). Maps reads
+[CMP1 packs](maps-cmp1.md) from `/sd/maps/packs/` on startup. It tries
+Tokyo-origin packs first, then other local packs, then the legacy preview.
+Press A in the local view to select an installed city. A pack change resets
+the camera and navigation state. Keep search and routing files with the pack that generated them.
+See [regional inputs](maps-plateau.md) for local building conversion. The regional atlas is a separate overview.
+
+## Location
+
+Press G in the local Tokyo or installed city view to enable or disable the
+Cap LoRa receiver. Reception uses the CardputerOS hardware UART and I/O
+expander. The standalone SDK and emulator do not supply a physical fix.
+H shows the configured EXT 5V output and receiver status independently.
+G toggles the rail on key press, ignoring repeats. Explicit OFF can turn
+an already powered rail off. Automatic cleanup only disables power enabled
+by this session. The output state is not a voltage measurement.
+The radio transmitter is not used. The app keeps fixes in memory only.
+
+A receiver sending NMEA reports can wait for a fix indefinitely. Eight
+seconds without reports normally ends reception. This timeout is distinct
+from losing a position while reports continue. The app distinguishes
+NO FIX, FIX LOST and OUTSIDE. A fresh fix outside the current area can
+switch to another compatible pack while following. Panning suspends
+following until Enter. A manual selection is also possible with A.
+A large HDOP warns of poor geometry. Heading and speed need fresh RMC
+reports. Satellite count and HDOP need fresh GGA reports.
+
+## Rendering
+
+The local camera continues through eight atlas levels from 16 to 2,000 m/px.
+The renderer converts JPM1 coordinates through the active pack's origin
+and longitude scale. It keeps a single regional file in memory and falls
+back to the national file if the regional file is unavailable. The M
+browser retains its own camera. Switching zoom does not change the pack,
+position, destination or bearing. Outside local bounds, zoom stops at
+16 m/px. Panning is bounded to 600 km per axis from the pack origin.
+The search dialog copies the selected UTF-8 name before freeing POI data.
+The HUD reserves the right 112 pixels for a named pin. Route fitting
+accounts for the pane, including while the HUD is hidden.
+
+Roads start on GL and 3 toggles the building overlay. The CPU draws the
+base map. On hardware, the road and PLATEAU GPU layers use OpenGL.
+The app fills LCD rows 12–169. The centre is (160, 91) and the OS bar
+owns the locality and scale. View scale codes 1, 2, 4, 8 retain their
+whole metres per pixel. Codes -1 and -2 select 0.5 and 0.25 m/px.
+Use `cz_map_mpp4` for arithmetic in quarter metres. Both extra levels
+use LOD 0, with no change to the on-card format. CMP1 coordinates are
+in eighths of a metre, so the shader divides by twice this scale.
+The road shader applies a top-down 320 × 158 orthographic matrix to
+screen-space quads. Each quad has four floating-point positions and six
+indices. The building shader reads the original B3D2 position triples
+as unnormalized GL_SHORT values at a six-byte stride. Maps sets the
+camera per pass and the origin per building. The vertex shader rotates
+and projects the local coordinates, truncating rotation, height and
+zoom separately to match the integer grid. Both programs use the same
+opaque colour fragment shader. Face indices and shades stay in B3D2.
+The application supplies client arrays with `glVertexAttribPointer`,
+`glVertexAttrib4Nub` and `glDrawElements`. Compatible kernel GL layers
+can batch different building origins in one V3D submission. Road
+widths and square caps are expressed in pixels. The kernel GL API handles
+vertex storage, clipping, submission and transparent-black composition
+through `cz_gl_create_layer` and `cz_gl_present_layer`. The city reader
+composites roads and buildings together, then draws labels. SD page caching
+and detail selection depend on map content and remain in Maps.
+The regional preview can fall back to CPU drawing if its GL layer fails.
+Streaming errors are reported rather than drawing unchecked geometry.
 
 ## Planning a walk
 
@@ -26,9 +73,18 @@ Use S to find a place, L to inspect [path bends](maps-routing.md) and P
 to simulate that path in Tokyo. Sapporo has a separate local walk planner
 with a movable start. It leaves the Tokyo receiver and destination intact.
 
+## Unavailable cells
+
+The city renderer checks CRCs before use. It skips unreadable chunks and
+marks up to 64 affected cells per frame with No Data. A short SD transfer
+invalidates that run, while healthy pages remain pinned. Three failed runs
+in a frame, or a view with no readable requested chunks, produce a full
+view error. Other stream callers retain strict all-or-nothing preparation.
+Blank areas inside a valid pack do not imply damage.
+
 ## Saved places
 
-Y reads up to 24 named coordinates per city from `/sd/maps/tokyo.fav`
+B (or Y) lists up to 24 named coordinates per city from `/sd/maps/tokyo.fav`
 or `/sd/maps/sapporo.fav`. A file starts with TYO1 or SAP1 and holds
 36-byte records (little-endian i16 east and north, 32-byte NUL-terminated
 name). The app validates the file before editing, writes a sibling temporary
@@ -48,8 +104,7 @@ Use `CZ_MAPS_JAPAN=1` with the local image test to check regional navigation.
 
 ## Private Tokyo test image
 
-The repository and standard release contain only code and the original
-[Port Azure map](maps-basemap.md). The following commands use Python 3.9+
+The repository and standard release contain only code. The following commands use Python 3.9+
 and the usual build tools from the repository root. Run the first two on
 a development machine. The image step replaces the disposable local.img.
 
@@ -91,7 +146,7 @@ extracts, converted files, screenshots and local images under ignored
 
 ## Data flow
 
-The local map spans 1,400 by 1,060 metres. The converter selects connected
+The legacy Tokyo preview spans 1,400 by 1,060 metres. The converter selects connected
 surface footways from Marunouchi Central Exit towards Kokyo Gaien, simplifies
 the path and exports it with the street geometry. This is a test route.
 The [replay](maps-replay.md) emits one pair of [NMEA sentences](maps-nmea.md)
@@ -104,17 +159,18 @@ point count followed by signed 16-bit east/north metre pairs. Kinds 1–3 are
 parks, water and buildings, 4–6 rails and two road widths, 7 the walk, 8 a
 label ID and 10 a building box with height in metres. Files are limited to
 192 KiB each and records to 128 points. A missing or rejected street layer
-selects the fictional fallback when neither Tokyo format loads at launch.
+leaves the view on No Data if no other pack is available.
 All map buffers are released on exit.
 
 The camera applies one fixed-point rotation to street geometry, label
 anchors, building bases, the trail, pins and paths. Text stays horizontal.
 Course up holds the last moving course while stopped or stale. Pan uses
 the inverse rotation. The initial place overview fits the destination and
-walk when possible within the four available scales. Routes are recomputed
+walk when possible using the detail and overview scales. Routes are recomputed
 at each playback update with a fresh fix. These routes are experimental.
-Press P to replace the simulated trip with a selected walk. Q selects the
-[city geometry backend](maps-qpu.md) separately from the renderer.
+Press P to replace the simulated trip with a selected walk.
+The [geometry benchmark](maps-qpu.md)
+runs independently of the renderer.
 
 ## Vector search and benchmark
 
@@ -170,6 +226,7 @@ same effective count. QEMU runs the NEON check and reports QPU unavailable.
 ## Verification
 
 ```sh
+python3 -B tools/maps/test_pack.py
 python3 -B tools/maps/test_tiles.py
 python3 -B tools/maps/test_vectors.py
 sh tests/host/maps/run.sh build/maps/tokyo.bin build/maps/graph.bin build/maps/places.bin build/maps/vectors.bin
@@ -180,12 +237,12 @@ CZ_MAPS_TEST_IMAGE=build/maps/local.img python3 tests/integration/run_all.py \
 The local image test is opt-in. It exercises rotation, the overlay,
 place selection, saved places and route simulation. Set CZ_MAPS_JAPAN=1
 with a freshly prepared Japan image to include Sapporo route planning. The ordinary UI test uses synthetic data for signal loss,
-recovery, zoom, pan and pin placement. Physical GNSS input and Sapporo GPU timings remain untested.
+recovery, zoom, pan and pin placement. An outdoor GNSS fix and Sapporo GPU timings require hardware checks.
 
 ## Rendering benchmark
 
-Use the CardputerOS kernel headers, including cz/gl.h with mapped VBOs
-and programmable stages. The standalone subset here is for compilation.
+Use the CardputerOS kernel headers, including cz/gl.h with the layer API.
+The standalone subset here is for compilation.
 Build the kernel with -D CZ_MAP_BENCH -D CZ_V3D_STALL_BENCH -D CZ_CLOCK_BENCH.
 Leave Maps closed. Use czterm.py put to copy local tokyo.bin to
 /tmp/m-road.bin and plateau.bin to /tmp/m-city.bin. Run benchclock 250,
@@ -235,11 +292,11 @@ The modes below replace the last argument.
 |Mode|Measurement|
 |---|---|
 |stages|Map, navigation overlay and LCD with stage timers|
-|city|Only the 320 × 106 city and its LCD rectangle|
+|city|Only the 320 × 158 city and its LCD rectangle|
 |plain|App draw and LCD totals without internal timing|
 |sample|Stage timers plus V3D performance counter sampling|
 |still|Repeat one unchanged view with buildings to check LCD suppression|
-|copy|Diagnostic only. Copy each GPU result into a reusable 67,840-byte heap buffer before keyed composition|
+|copy (historical builds only)|Diagnostic only. Copy each GPU result into a reusable 67,840-byte heap buffer before keyed composition|
 
 For the logging control, bracket sample with qclocklog start and qclocklog
 dump. Save unprefixed stage lines as MODE-API-RUN.txt (e.g. stages-gl-1.txt,
@@ -283,7 +340,7 @@ transfer size. It does not change production rendering.
 
 ### Shared blit and GL update (2026-12-29)
 
-The map GL path now converts four distinct corners per quad and reuses the
+The earlier map GL path converted four distinct corners per quad and reuses the
 diagonal. A 1 KiB lookup table preserves the exact byte-to-float division
 used for native colors. No new API is required. The companion OS changes
 stage a single uncached row for NEON keyed blits, defer eligible clears to
@@ -293,7 +350,7 @@ Using the same six views and LCD protocol on build 33e7902cc3973460,
 steady totals were 16.828 ms direct and 16.995 ms GL (60 views each).
 Composition took 3.555 ms for both and the LCD took 9.571/9.568 ms.
 The GL gap fell from 0.612 to 0.166 ms. All map hashes matched the prior
-captures. The diagnostic copy mode still stages an entire frame, whereas
+captures. The former diagnostic copy mode staged an entire frame, whereas
 the kernel uses a 640-byte row for normal rendering.
 
 ### Continuous LCD benchmark
@@ -321,8 +378,8 @@ figures. Normal navigation remains event-driven.
 
 ### GL-only rendering
 
-The 512-segment road queue adds 6 KiB of static storage on AArch64.
-Its limit matches the interleaved VBO. Painter-order boundaries, tile I/O
+In the earlier GL renderer the 512-segment road queue added 6 KiB of static storage on AArch64.
+Its limit matched the interleaved VBO. Painter-order boundaries, tile I/O
 and the CPU fallback are preserved. In the Tokyo six-view test, increasing
 the queue from 256 to 512 reduced mean layer submissions from 4.67 to 3
 and keyed composition from 3.555 to 2.284 ms. With the accompanying GL

@@ -4,12 +4,11 @@
 
 CardputerOS の 320 × 170 画面で使うオフライン地図アプリです。
 東京駅から皇居外苑方面へ歩く仮想 GNSS を動かしながら別の地域を閲覧できます。
-K で関東、B で北海道、S で札幌駅周辺、Enter で東京の現在地に戻ります。
-J で全国、M で地図一覧を開きます。
+M で地図一覧を開き、広域地図で Enter を押すと現在地に戻ります。
 
 ローカルで生成できる試作版は 8 地方の概略図と 2 駅周辺の詳細図を含みます。
 両駅周辺で施設検索、地点保存、徒歩経路探索が使えます。東京では選んだ経路の模擬歩行と PLATEAU の簡易建物表示にも対応しています。
-[仕様と対象範囲](docs/modules/maps-regions.md)は試作段階で、実機でも測位は模擬です。
+[仕様と対象範囲](docs/modules/maps-regions.md)は地域ごとに異なります。
 
 ## モジュールのビルド
 
@@ -26,21 +25,42 @@ make test
 通常の strict ビルドを行います。このリポジトリには単体コンパイルとホストテスト用に
 MIT ライセンスのヘッダーの一部を収録しています。OS バイナリとファームウェアは含みません。
 
-**3** キーで建物表示を GPU 描画、CPU 描画、非表示の順に切り替えます。**4** キーで道路の GPU 描画を切り替えます。道路と建物の GPU 描画には OpenGL を使います。道路の初期設定は CPU 描画です。QEMU では V3D をスキップします。
-**Q** キーで市街図の座標変換と可視判定を NEON、QPU、CPU の順に切り替えます。複数 QPU による座標変換と検索には対応する CardputerOS の VC ドライバが必要です。検索の初期値は NEON、座標変換の初期値は CPU です。
-QEMU 統合テストは OS 側の tests/integration に配置します。[東京の実機計測結果](docs/modules/maps.md#rendering-benchmark)を掲載しています。
+[CMP1 地図パック](docs/modules/maps-cmp1.md)を PC で作成し、SD の /maps/packs/ に配置します。
+地図の追加・更新・削除はアプリ終了中に行い、再起動した地図アプリが一覧を読み取ります。
+**A** でパックを選び、**G** で EXT 5V 給電と Cap LoRa の GNSS 受信を切り替えます。**H** で両方の状態を確認できます。
+施設と徒歩グラフを収録した地域では検索と経路探索が使えます。現在地からの案内には範囲内の測位が必要です。
+GNSS を使う場合は GPIO15 の受信をシェルから分離する CardputerOS が必要です。
+
+道路・建物は GL 描画を優先し、**3** で建物を表示・非表示にします。
+地域名と縮尺をOSのステータスバーに表示し、その下の320×158画素を地図に使います。
+**I/O** で0.25〜2,000 m/pxまで拡大・縮小できます。8 m/pxを超えるとオフライン広域地図に切り替わります。全国索引があれば地域をまたいで移動し、移動先で詳細地図に戻れます。
+**S** で検索して **Enter** で選ぶと右側に名称と距離が出ます。**W** でピンを消します。
+**B** でブックマーク一覧を開き、Aで追加、Dで削除、Enterで移動します。
+**Q/E** で15度ずつ回転、**0** で北を上に戻し、**U** で進行方向の追従を切り替えます。
+**Tab** でHUDを切り替え、**H** で操作一覧を開き、**H** または **Esc** で閉じます。
+ベクトル検索は **V** で切り替え、初期値は NEON です。
+[東京の実機計測結果](docs/modules/maps.md#rendering-benchmark)を掲載しています。
 
 ## 地図の準備
+
+任意の地域の OSM XML と [PLATEAU の建物](docs/modules/maps-plateau.md)を
+[地域別パックに変換](docs/modules/maps-cmp1.md)できます。PLATEAU は省略できます。
+**MAP** 表示では **R** で出発地を設定し、**S** で目的地を検索します。
+**Y** の保存地点はパック ID ごとに保持します。
+
+従来の地方概略図を使う場合は次を実行します。
 
 ```sh
 python3 -B tools/maps/fetch.py --japan
 ```
 
 [SD カードへの配置手順](docs/modules/maps.md#regional-preview)に従ってください。
-架空の街はダウンロードなしで動きます。地図変換はローカルでのみ行います。
-CI はアプリのコンパイルと合成データのテストに限定し、地図データは Git に含めません。
+全国索引を入れたら **A** → **Japan...** で都市を選ぶか、緯度・経度を入力できます。
+
+地図未導入時は **No Data** を表示します。全国の地図形状は [Actions 変換・合成手順](docs/modules/maps-japan.md) を参照してください。
+公開成果物は1日間だけ保存し、地図データは Git に含めません。
 ソフトウェアは [MIT](LICENSE) です。地図には個別の利用条件があります。
 
 * © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)、ODbL
 * [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)、パブリックドメイン
-* [Project PLATEAU](https://www.mlit.go.jp/plateau/faq/)、千代田区 2025 年度 LOD1 の属性から建物を直方体に加工
+* [Project PLATEAU](https://www.mlit.go.jp/plateau/faq/)、国土交通省の東京・札幌の建築物データを地図向けに加工

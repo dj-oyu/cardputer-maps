@@ -14,6 +14,10 @@ void test_replay(void);
 
 int main(int argc, char **argv)
 {
+    assert(!cz_map_route && !cz_map_route_count && !cz_map_duration());
+    static const cz_map_point_t fixture[]={{0,0},{160,0},{160,80},{0,0}};
+    cz_map_route=fixture;
+    cz_map_route_count=CZ_ARRAY_SIZE(fixture);
     test_places();
     test_view();
     test_routing();

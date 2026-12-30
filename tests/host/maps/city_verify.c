@@ -1,0 +1,238 @@
+/* Host exercise of the actual renderer and stream, with no physical SD. */
+#include <assert.h>
+#include <stdlib.h>
+#include "../../../apps/maps/tokyo.c"
+
+cz_map_view_t cz_map_view;
+static void put32(u8 *p, u32 x)
+{
+    for (int i = 0; i < 4; ++i) p[i] = x >> (8*i);
+}
+
+struct entry { int depth; unsigned id; };
+static int compare(const void *a, const void *b)
+{
+    const struct entry *x = a, *y = b;
+    if (x->depth != y->depth) return x->depth > y->depth ? -1 : 1;
+    return (x->id > y->id) - (x->id < y->id);
+}
+
+static void check_order(unsigned n)
+{
+    pack->entries = n;
+    idx = calloc(n, 32);
+    chunk_bounds = calloc(n, 6);
+    selected = calloc(n, sizeof *selected);
+    building_order = calloc(2*n, sizeof *building_order);
+    struct entry *ref = calloc(n, sizeof *ref);
+    assert(idx && chunk_bounds && selected && building_order && ref);
+    const int rotations[][2] = {{0,16384},{9860,13085},{-16384,0},{0,-16384}};
+    for (unsigned k = 0; k < CZ_ARRAY_SIZE(rotations); ++k) {
+        cz_map_view.sine = rotations[k][0];
+        cz_map_view.cosine = rotations[k][1];
+        unsigned used = 0;
+        for (unsigned i = 0; i < n; ++i) {
+            /* Include signed extremes, repeated depths and mixed layer IDs. */
+            int x = (int)((i * 277u) & 65535) - 32768;
+            int y = (int)(i % 11) - 5;
+            if (i == 1) x = y = 32767;
+            if (k == 3) x = y = 0;
+            put32(chunk_bounds + 6*i, (u16)x | ((u32)(u16)y << 16));
+            idx[32*i + 8] = (k == 1 && i % 5 == 2) ? 1 : 7;
+            selected[i] = k != 2 || i % 7 == 0;
+            if (selected[i] && idx[32*i + 8] == 7)
+                ref[used++] = (struct entry){x*cz_map_view.sine + y*cz_map_view.cosine, i};
+        }
+        qsort(ref, used, sizeof *ref, compare);
+        order_buildings();
+        assert(building_count == used && !drawn_count);
+        for (unsigned i = 0; i < used; ++i) assert(building_order[i] == ref[i].id);
+    }
+    memset(selected, 0, n * sizeof *selected);
+    order_buildings();
+    assert(!building_count);
+    free(ref);
+    free(building_order);
+    free(selected);
+    free(chunk_bounds);
+    free(idx);
+}
+
+enum { PAGE_SIZE = 4096, OFFSET = 64*PAGE_SIZE - 8, LENGTH = 24 };
+struct cz_file { u32 cursor; bool short_read; };
+static u8 disk[129*PAGE_SIZE];
+void *cz_malloc(size_t size) { return malloc(size); }
+void cz_free(void *p) { free(p); }
+u64 cz_time_us(void) { return 0; }
+void cz_yield(void) {}
+i64 cz_fsize(cz_file_t *f) { (void)f; return sizeof disk; }
+i64 cz_seek(cz_file_t *f, i64 off, int whence)
+{
+    assert(whence == CZ_SEEK_SET && off >= 0 && (u64)off <= sizeof disk);
+    return f->cursor = off;
+}
+ssize_t cz_read(cz_file_t *f, void *dst, size_t n)
+{
+    assert(n <= sizeof disk - f->cursor);
+    if (f->short_read) n /= 2;
+    memcpy(dst, disk + f->cursor, n);
+    f->cursor += n;
+    return n;
+}
+
+/* Synchronous mode must never schedule a worker. */
+void cz_waitq_init(cz_waitq_t *q) { (void)q; abort(); }
+int cz_waitq_wait(cz_waitq_t *q, int t) { (void)q; (void)t; abort(); }
+void cz_waitq_wake_all(cz_waitq_t *q) { (void)q; abort(); }
+void cz_waitq_wake_one(cz_waitq_t *q) { (void)q; abort(); }
+void cz_thread_join(cz_thread_t *t) { (void)t; abort(); }
+cz_thread_t *cz_thread_create(const char *n, cz_thread_fn fn, void *arg, size_t s, int p)
+{
+    (void)n; (void)fn; (void)arg; (void)s; (void)p;
+    abort();
+}
+
+static bool prepare_chunk(void)
+{
+    sd_stream_begin();
+    assert(!sd_stream_revision(OFFSET, LENGTH));
+    assert(sd_stream_need(OFFSET, LENGTH, false));
+    return sd_stream_prepare();
+}
+
+static void check_validation(void)
+{
+    struct cz_file file = {0};
+    u8 index[32] = {0}, passes = 0;
+    u64 proof = 0;
+    idx = index;
+    draw_passes = &passes;
+    validated = &proof;
+    pack->entries = 1;
+    idx[8] = 1;
+    put32(idx+20, OFFSET);
+    put32(idx+24, LENGTH);
+    memcpy(disk+OFFSET, "GEO2", 4);
+    disk[OFFSET+4] = 1;
+    disk[OFFSET+18] = 5;
+    init_crc();
+    put32(idx+28, crc(disk+OFFSET, LENGTH));
+    assert(sd_stream_open(&file, sizeof disk, SD_STREAM_SYNC));
+    /* Force the two pages on opposite sides of a bank boundary. */
+    sd_stream_begin();
+    assert(sd_stream_need(0, 65*PAGE_SIZE, false));
+    assert(sd_stream_prepare());
+    assert(validate_selected(0) && passes == 16);
+    u64 rev = sd_stream_revision(OFFSET, LENGTH);
+    assert(rev && proof == rev);
+    assert(prepare_chunk() && sd_stream_revision(OFFSET, LENGTH) == rev);
+    assert(validate_selected(0) && passes == 16);
+    /* The optional allocation may fail. Without a memo, validate every
+     * time and rebuild the draw mask, even if the pages remain pinned. */
+    validated = NULL;
+    passes = 0;
+    assert(validate_selected(0) && passes == 16);
+    idx[28] ^= 1;
+    assert(!validate_selected(0));
+    idx[28] ^= 1;
+    validated = &proof;
+    sd_stream_close();
+    assert(!sd_stream_revision(OFFSET, LENGTH));
+
+    /* Hold the first page while evicting the second and simulate a read
+     * error followed by a successful read containing corrupt data. */
+    assert(sd_stream_open(&file, sizeof disk, SD_STREAM_SYNC));
+    sd_stream_begin();
+    assert(sd_stream_need(0, 65*PAGE_SIZE, false));
+    assert(sd_stream_prepare() && validate_selected(0));
+    assert(proof > rev);
+    rev = proof;
+    sd_stream_stats_t stats;
+    sd_stream_stats(&stats);
+    assert(stats.scatter_bytes == LENGTH);
+    sd_stream_begin();
+    assert(sd_stream_need(0, 64*PAGE_SIZE, false));
+    assert(sd_stream_need(65*PAGE_SIZE, 64*PAGE_SIZE, false));
+    assert(sd_stream_prepare());
+    assert(!sd_stream_cached(64*PAGE_SIZE, PAGE_SIZE));
+    assert(!sd_stream_revision(OFFSET, LENGTH));
+    file.short_read = true;
+    assert(!prepare_chunk() && !sd_stream_revision(OFFSET, LENGTH));
+    file.short_read = false;
+    disk[OFFSET+18] = 6;
+    assert(prepare_chunk() && sd_stream_revision(OFFSET, LENGTH) > rev);
+    assert(!validate_selected(0) && !validate_selected(0));
+    sd_stream_stats(&stats);
+    assert(stats.scatter_bytes == 2*LENGTH && stats.errors == 1);
+    assert(!proof);
+    /* Keep readable neighbours when the SD card returns a short read. */
+    sd_stream_close();
+    assert(sd_stream_open(&file,sizeof disk,SD_STREAM_SYNC));
+    sd_stream_begin();
+    assert(sd_stream_need(0,PAGE_SIZE,false) && sd_stream_prepare());
+    file.short_read=true;
+    sd_stream_begin();
+    assert(sd_stream_need(0,2*PAGE_SIZE,false) && sd_stream_prepare_partial());
+    assert(sd_stream_data(0,16) && !sd_stream_data(PAGE_SIZE,16));
+    assert(!sd_stream_revision(PAGE_SIZE-4,8));
+    file.short_read=false;
+    sd_stream_begin();
+    assert(sd_stream_need(0,2*PAGE_SIZE,false) && sd_stream_prepare_partial());
+    assert(sd_stream_revision(PAGE_SIZE-4,8));
+    sd_stream_close();
+}
+
+static void check_neighbours(void)
+{
+    struct cz_file files[2]={0};
+    sd_cell_t cells[MAP_CELLS]={
+        {files, 2*PAGE_SIZE, PAGE_SIZE},
+        {files+1, 5*PAGE_SIZE, PAGE_SIZE}
+    };
+    disk[2*PAGE_SIZE]=43;
+    disk[5*PAGE_SIZE]=67;
+    assert(sd_stream_cells(cells,SD_STREAM_SYNC));
+    sd_stream_begin();
+    assert(!sd_stream_need(PAGE_SIZE-1,2,false));
+    assert(!sd_stream_need(2*MAP_CELL_BYTES,1,false));
+    assert(sd_stream_need(0,1,false));
+    assert(sd_stream_need(MAP_CELL_BYTES,1,false));
+    assert(sd_stream_prepare());
+    assert(sd_stream_data(0,1)[0]==43);
+    assert(sd_stream_data(MAP_CELL_BYTES,1)[0]==67);
+    assert(!sd_stream_cached(2*MAP_CELL_BYTES,1));
+    sd_stream_close();
+
+    u8 *ram[MAP_CELLS]={disk+2*PAGE_SIZE,disk+5*PAGE_SIZE};
+    cells[0].file=cells[1].file=NULL;
+    assert(sd_stream_ram(cells,ram));
+    sd_stream_begin();
+    assert(!sd_stream_need(PAGE_SIZE-1,2,false));
+    assert(!sd_stream_need(2*MAP_CELL_BYTES,1,false));
+    assert(sd_stream_need(MAP_CELL_BYTES,1,false));
+    assert(sd_stream_prepare());
+    assert(sd_stream_data(MAP_CELL_BYTES,1)==ram[1]);
+    assert(sd_stream_data(PAGE_SIZE,1)==NULL);
+    u64 rev=sd_stream_revision(MAP_CELL_BYTES,1);
+    assert(rev);
+    sd_stream_close();
+    assert(!sd_stream_data(MAP_CELL_BYTES,1));
+    assert(sd_stream_ram(cells,ram));
+    sd_stream_begin();
+    assert(sd_stream_need(MAP_CELL_BYTES,1,false));
+    assert(sd_stream_prepare());
+    assert(sd_stream_revision(MAP_CELL_BYTES,1)!=rev);
+    sd_stream_close();
+}
+
+int main(void)
+{
+    pack = &packs[0];
+    check_order(1);
+    check_order(67);
+    check_order(65535);
+    check_validation();
+    check_neighbours();
+    puts("Maps stable building order and page validation lifetime passed");
+    return 0;
+}

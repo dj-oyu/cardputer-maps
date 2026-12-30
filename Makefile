@@ -20,3 +20,7 @@ test:
 	sh tests/host/maps/run.sh
 	python3 -B tools/maps/test_tiles.py
 	python3 -B tools/maps/test_vectors.py
+	python3 -B tools/maps/test_pack.py
+	python3 -B tools/maps/test_region.py
+	python3 -B tools/maps/test_plateau_area.py
+	python3 -B tools/maps/test_national.py

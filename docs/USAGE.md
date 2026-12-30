@@ -1,31 +1,70 @@
 ## Maps
 
-Open **Maps** or run `app maps`. The **SIM** badge identifies the built-in
-receiver simulation. The default town is fictional. Blue marks the
-planned route and teal shows received fixes. The small stem indicates heading.
-E and N are metres from the map origin. The default view is north up.
+Open **Maps** or run `app maps`. Install a [city pack](modules/maps-cmp1.md)
+on a PC, then reopen Maps. The app tries installed packs first, then the
+[Tokyo preview](modules/maps.md#private-tokyo-test-image). Without local
+data it tries the national index, then shows **No Data**. Roads start on GL. **3** shows or hides
+buildings where available. Arrows pan, **I/O** zoom and **Enter** follows
+your position again. The local map fills the 320 × 158 area below the OS
+status bar. The title shows the pack and metres per pixel. The UI is in English.
 
-For Tokyo Station, follow the [local setup](modules/maps.md#private-tokyo-test-image).
-The private SD image uses OpenStreetMap streets with a simulated walk towards
-Kokyo Gaien. Press **3** to cycle through approximate PLATEAU building boxes
-when loaded. The sequence is GPU (Tokyo GL), Tokyo CPU, then off.
-QEMU and devices without V3D skip the first mode. **Q** in Tokyo or Sapporo
-cycles city geometry and visibility checks through NEON, QPU and CPU.
-The small NEON or QPU label indicates acceleration. **3** controls building
-drawing independently. **4** toggles GPU road triangles in either city.
-Both layers use OpenGL. G in Tokyo and GL in Sapporo indicate GPU roads.
-Road drawing starts on CPU. QEMU keeps road drawing on CPU and falls back
-to CPU when QPU is selected.
+* **A** opens the local map list. Choose **Japan...** for the
+  [national index](modules/maps-japan.md). Select one of eleven cities or
+  enter latitude followed by longitude in decimal degrees, e.g. `35.6812 139.7671`.
+  The title uses a city or region name. Unpin a destination before panning
+  across cell boundaries. National geometry has no address or routing database.
+* **I/O** select 0.25, 0.5, 1, 2, 4 or 8 m/px in a local map. At maximum
+  magnification, a north-up arrow step moves 8 m horizontally or 6 m vertically.
+* **Tab** hides or restores the HUD. The route, pins, position, attribution
+  and OS bar remain. **H** opens controls even when the HUD is hidden.
+
+* Keep pressing **O** beyond 8 m/px for 16, 32, 64, 128, 250, 500, 1,000
+  and 2,000 m/px. At 500 m/px the screen spans 160 km. Install regional
+  files or japan.bin under /sd/maps/jp. **No atlas** indicates unavailable
+  coverage. The teal outline marks the active detail pack. With a national
+  index installed, pan beyond it and press **I** to zoom into the new area.
+  **No detail** means the centre has no indexed cell. Clear a local pin with
+  **W** before switching cells. **Enter** returns to your position.
+  The atlas uses generalized shapes and labels. **S** still searches the
+  active local pack. **A** changes the pack.
+* **S** then **Enter** with an empty query lists nearby places. Select a
+  result with **Enter**. The right pane identifies the pin and shows its
+  straight-line distance from the start, simulated position or GPS fix.
+  **Tab** hides the pane with the HUD. **W** clears the pin and route.
+* **A** in the local view selects an installed city pack. A change resets
+  the view and pin. **PLAN** marks offline browsing of a local pack. **SIM** means the
+  virtual receiver is active. The Tokyo simulation walks towards Kokyo Gaien.
+* **G** in a city pack or the Tokyo preview toggles the EXT 5V output. Open **H** to see the
+  current output setting and GPS state together. **G** also works there.
+  ON starts Cap LoRa reception, OFF ends it. N/A means no control is available. **GPS** identifies live reception. **NO FIX** means no current
+  position yet, **FIX LOST** means a previously available position went
+  stale and **OUTSIDE** means the fix lies beyond the map. **LOW ACCURACY**
+  warns of poor satellite geometry. A connected receiver may need time
+  outdoors. If no reports arrive, reception stops automatically.
+* In **FOLLOW**, leaving the current area with a live fix can open another
+  installed pack covering the new location. In **PAN**, the selected map
+  stays open. Use **S** for places and **D** for a walk if the pack includes
+  the corresponding files. While waiting for a fix the search origin is
+  the map centre. A route from your current position requires a fix.
+* In **MAP** mode, **R** sets the walking start at the crosshair. The
+  mint marker identifies that start. **S** selects a destination or **W**
+  sets one at the crosshair. **B** manages bookmarks kept separately for
+  each pack ID. Keep the same origin when updating that ID. Simulation
+  controls are disabled during live reception and offline planning.
 
 * **M** opens the [regional atlas](modules/maps-regions.md) when installed.
-  **J**, **K** and **B** jump to Japan, Kanto and Hokkaido. **S** from the
+  **S** from the
   overview opens Sapporo Station. Press **S** again for nearby places.
   In Sapporo, **A** sets the start at the crosshair. **W** sets or clears
   a destination and **D** fits the walk. The default start is the station.
-  **Enter** returns to the Tokyo fix, **Esc** restores the previous local view.
-* **Y** opens saved places in either city. Save the destination or, with
-  no pin, the map centre. Enter a name, then select a saved item to use
-  it as a destination or remove it. These files stay on the SD card.
+  **Enter** returns to the local view, **Esc** restores the previous local view.
+* **B** opens the active city’s bookmarks. **Y** remains an alias.
+  Use Up/Down and Enter to jump to a saved point. **A** adds the pin or
+  map centre. Type a name or address, or submit an empty name for the
+  exact POI address, pin label or local coordinates, in that order. **D** or Delete requests confirmation
+  before deleting. Esc returns to the map. Up to 24 entries per city.
+* **No Data** marks uncovered areas or damaged chunks. A failed SD read
+  for a whole view is reported separately. An empty street cell is valid.
 * **L** opens walking details in either city. Select a bend to centre it.
   The estimated time assumes 80 metres per minute. The start and end gaps
   are straight-line offsets from the mapped path, excluded from the estimate.
@@ -33,16 +72,17 @@ to CPU when QPU is selected.
   from its first mapped point to its last. This resets the trail. **R**
   restores the original Tokyo walk. Changing the pin changes directions
   while the simulation continues until you press **P** again or reset.
-* Pan with the arrows, zoom in/out with **I/O** and press **Enter** to follow again.
-* **U** switches between north up and course up (H-UP). The red dot on the
-  compass points north. Panning follows the screen axes in either mode.
+* **Q/E** decrease or increase the bearing at the top of the local map by
+  15 degrees. Turning manually leaves course tracking. **0** sets north up
+  without moving or zooming. **U** toggles course up with a live position.
+  The red dot points north. Panning follows the screen axes.
 * **S** searches for a name or type such as `cafe`. Enter an empty query
   for nearby places. Empty city queries use the selected backend to compute
   squared distances. Use arrows and **Enter** to select a destination.
 * **V** selects text, NEON or experimental QPU scoring for the current session.
   NEON is the default on a Tokyo card with matching `vectors.bin`. Try `snack`
   or `coffee break`. Literal matches come first. Unrecognized queries use
-  text matching. The fictional map only supports text search.
+  text matching.
 * **W** places a pin at the map centre or clears the existing destination.
   **D** switches between walking distance (WALK) and straight-line distance
   (PIN) with a Tokyo graph. Without a pin, **D** routes to the map centre.
@@ -52,9 +92,7 @@ to CPU when QPU is selected.
 * **TILE** indicates that the indexed street layer is active.
 * **Space** pauses or resumes. **N** pauses and steps one simulated second.
   **T** cycles 8x, 32x and 1x. **R** restarts and clears the pin and track.
-* **G** cuts or restores the virtual signal. After three simulated seconds
-  the last known position turns red. Missing fixes leave gaps in the track.
-* **H** opens help and suspends playback. **Esc** closes help or exits Maps.
+* **H** opens help and suspends playback. **H** or **Esc** closes help. **Esc** exits the local map.
 
 The UTF-8 console accepts `mapvec neon こーひーでひとやすみ` and
 `mapvec qpu coffee`. These commands show up to five results relative to

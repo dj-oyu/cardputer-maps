@@ -25,9 +25,9 @@ int cz_map_steps(const cz_map_point_t *p, int n, cz_map_step_t *steps, int cap)
         int l=i-1, r=i+1;
         while (l>0 && gap(p[i],p[l])<4) --l;
         while (r<n-1 && gap(p[i],p[r])<4) ++r;
-        int x=p[i].east-p[l].east, y=p[i].north-p[l].north;
+        i64 x=p[i].east-p[l].east, y=p[i].north-p[l].north;
         int u=p[r].east-p[i].east, v=p[r].north-p[i].north;
-        int dot=x*u+y*v, cross=x*v-y*u;
+        i64 dot=x*u+y*v, cross=x*v-y*u;
         if ((!x && !y) || (!u && !v) || (dot>=0 && cross<dot && -cross<dot)) continue;
         int action=dot<0 && cross*2 < -dot && -cross*2 < -dot ?
                    MAP_BACK : cross>0 ? MAP_LEFT : MAP_RIGHT;

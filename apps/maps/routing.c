@@ -33,7 +33,7 @@ bool cz_map_graph(const u8 *data, size_t size)
         const u8 *record = v+8*i;
         cz_map_point_t p = point(record);
         unsigned degree = read16(record+6);
-        if (p.east < -700 || p.east > 700 || p.north < -530 || p.north > 530 ||
+        if (p.east < -20000 || p.east > 20000 || p.north < -20000 || p.north > 20000 ||
             read16(record+4) != next || !degree || degree > m-next) return false;
         next += degree;
     }
@@ -60,12 +60,13 @@ int cz_map_preview(const u8 *data, size_t size, cz_map_point_t from, cz_map_poin
 
 static int nearest(cz_map_point_t p)
 {
-    if (p.east < -700 || p.east > 700 || p.north < -530 || p.north > 530)
+    if (p.east < -20000 || p.east > 20000 || p.north < -20000 || p.north > 20000)
         return -1;
     int best = SNAP_M * SNAP_M + 1, id = -1;
     for (unsigned i = 0; i < count; ++i) {
         cz_map_point_t q = point(vertices+8*i);
         int x = p.east-q.east, y = p.north-q.north;
+        if (x < -SNAP_M || x > SNAP_M || y < -SNAP_M || y > SNAP_M) continue;
         int d = x*x + y*y;
         if (d < best) {
             best = d;

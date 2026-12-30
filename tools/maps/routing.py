@@ -20,14 +20,17 @@ def walkable(t):
             and t.get("oneway:foot", "no") == "no")
 
 
-def convert(path, sapporo=False):
+def convert(path, sapporo=False, *, grid=None, bounds=(-700,-530,700,530), optional=False):
     lon, lat, dx = (141.3509,43.0686,81460) if sapporo else (139.764,35.6812,90400)
+    if grid is not None:
+        lon, lat, dx = grid
+    west, south, east, north = bounds
     root = ET.parse(path).getroot()
     nodes = {}
     for node in root.findall("node"):
-        x = round((float(node.get("lon")) - lon) * dx)
+        x = round(math.remainder(float(node.get("lon")) - lon,360) * dx)
         y = round((float(node.get("lat")) - lat) * 110940)
-        if abs(x) > 700 or abs(y) > 530:
+        if not (west <= x <= east and south <= y <= north):
             continue
         t = tags(node)
         if t.get("access") in ("no", "private") or t.get("foot") == "no":
@@ -63,6 +66,8 @@ def convert(path, sapporo=False):
 
     ids = {node: i for i, node in enumerate(sorted(network))}
     arcs = sum(len(edges[node]) for node in ids)
+    if optional and not ids:
+        return None
     if not 2 <= len(ids) <= 8192 or arcs > 65535:
         raise ValueError("pedestrian graph empty or too large")
     data = bytearray(struct.pack("<4sHH", b"WRK1", len(ids), arcs))
