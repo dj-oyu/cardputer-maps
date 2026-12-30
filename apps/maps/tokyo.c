@@ -54,6 +54,7 @@ static bool load(layer_t *layer, const char *path, bool buildings)
 }
 
 #include "sd_city.inc"
+#include "jp_nav.inc"
 
 bool cz_map_has_buildings(void)
 {

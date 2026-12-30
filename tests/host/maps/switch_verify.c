@@ -5,6 +5,9 @@
 #define CZ_APP(id, ...)
 #include "../../../apps/maps/maps.c"
 
+const cz_jp_cell_t *cz_jp_load(int lat,int lon) { (void)lat; (void)lon; return NULL; }
+int cz_jp_walk(const cz_jp_cell_t *cell,cz_map_point_t a,cz_map_point_t b,cz_map_point_t *out,int cap,int *m)
+{ (void)cell; (void)a; (void)b; (void)out; (void)cap; (void)m; return -1; }
 static int current;
 static bool offline;
 static cz_map_gnss_t sample;

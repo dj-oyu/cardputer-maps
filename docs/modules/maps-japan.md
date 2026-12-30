@@ -128,3 +128,90 @@ page-aligned geometry. Layer 7 uses level 255 for a single shared B3D2 copy.
 For uncompressed JPN1 the renderer reads geometry by page.
 Buildings beyond the neighbour margin or the per-view cache budget can drop
 out at wider zooms. A missing or unreadable neighbour can show No Data.
+
+## Nearby search and walking
+
+Build an optional companion to the existing national ZIP files from local OSM extracts.
+Supply all regions to one invocation to combine overlapping cells. The current Actions
+workflow produces geometry only. For PBF, use the same pyosmium version as the geometry job.
+XML input is intended for small fixtures. Use a new output directory and allow temporary
+space for the SQLite feature table and its index.
+
+```sh
+python3 -B tools/maps/japan_walk.py --out build/walk build/osm/*.osm.pbf
+```
+
+Install walk.idx, every wNNN.bin, walk-license.txt and walk-sources.json as one set in
+/sd/maps/japan/. Keep the source hashes and OSM attribution with the data.
+The reader loads the directory on demand and caches one decompressed cell in RAM.
+The national view searches up to 32 nearby results using names, aliases and categories.
+It keeps the existing vector backends for local packs.
+
+All numbers are little endian. JWA1 starts with magic, u32 count (up to 100000),
+u32 row size (20) and u32 CRC32 of the directory. Rows sorted by y then x contain
+u16 x, u16 y on the geometry grid, u32 byte offset, u32 compressed length with
+shard number in the high 10 bits, u32 raw size and u32 raw CRC32. Shards split at
+512 MiB. Each raw DEFLATE stream yields at most 4 MiB. WPC1 contains magic and
+three u32 counts for places, vertices and undirected edges, followed by signed
+16-bit east/north metre offsets from the cell centre, u16 vertex index pairs,
+then place records (same signed offsets, u8 category, u8 length, UTF-8 name and
+tab-separated aliases). Edges preserve OSM node identity even at coincident coordinates.
+
+The default 200 m overlap reduces boundary loss. The converter assigns edges by
+midpoint and counts skipped long edges. Dijkstra runs within one cell only, using
+a connected pair of nodes within 125 m of each endpoint. Neither endpoint gap
+is routed. Coverage depends on surface access tags. There is no indoor routing,
+national name index or long-distance graph. Regional jobs need a merge by cell
+before encoding, so concatenating independent directories will not work.
+
+### Candidate navigation layout for regional builds (design only)
+
+Keep JPZ1 unchanged. JWA1 remains the installed prototype. To measure alternatives
+run `python3 -B tools/maps/walk_size.py tokyo.osm sapporo.osm`. These Tokyo and
+Sapporo extracts cover partial cells. Bytes below include the directory in both
+totals and exclude attribution, sources, and any future cross-cell links.
+
+| Overlap per side | Cells | JWA1 | Facilities alone | Graph alone | Split total |
+|---:|---:|---:|---:|---:|---:|
+| 200 m | 8 | 114857 | 60591 | 52749 | 113644 |
+| 100 m | 7 | 99334 | 51661 | 46053 | 97982 |
+| 0 m | 7 | 90716 | 47051 | 41812 | 89131 |
+
+**Storage and compatibility.** Use independent DEFLATE streams per layer per
+cell. For the size experiment the index has a 16-byte header and 36-byte rows
+(key plus two JWA1 descriptors). Reserve a different magic for production.
+Add a fixed header with format version, header and row sizes, cell count,
+dataset ID, feature flags and directory CRC. Bind shards to the dataset ID.
+Validate lengths, offsets, expansion bounds and raw CRC before publishing a
+cache entry. Replace files as a set. Binary search the sorted directory.
+At 59336 rows this costs about 2.14 MB. A 1 GB incremental budget would allow
+about 16.8 kB per cell including both streams on that hypothetical grid.
+The geometry row count is only a planning scenario.
+
+**Ownership.** Assign each facility to its home cell once, using OSM type and
+ID at conversion time. Keep the readable name, category, optional kana and
+English aliases and an optional entrance reference. Query neighboring cells
+in increasing order of distance to their bounding boxes until no nearer
+match can enter the top 32, with a radius and memory limit. Label partial
+results. Retain per-cell search without a country-wide text index.
+
+**Walking.** Store an edge once, assigning ownership by endpoint node ID
+order. At a cell crossing, give both cells a boundary entry with a shared
+link ID, neighboring cell key and local vertex ID, including a reverse
+reference so either side can discover the edge. Use OSM identities during
+the build. Never join by rounded coordinates alone. Preserve access,
+direction, steps, level changes and explicit entrances. Keep indoor and
+underground connections only where supported by those tags. Prefer the
+mapped entrance to a building centre. Report gaps and unusually indirect
+routes. Contract degree-two chains only if routing attributes agree and
+keep their shape and distance. Expand neighboring graphs lazily with a
+bounded search and explicit incomplete status. The zero-overlap size above
+omits these additions and is not a usable routing format by itself.
+
+**Rollout.** Start with Kanto and Hokkaido as separate PBF jobs. Measure wall
+time, peak RSS, SQLite scratch space, bytes by layer, p95 and maximum cell
+sizes, and skipped edges. Partition by cell and reconcile overlapping
+regional extracts by original IDs before assigning local indices. Check
+reciprocal links, routes across seams and disconnected levels against the
+unpartitioned graph. Compare station access and cold SD reads on device.
+Only then size the eight-region build. Keep attribution and source hashes.

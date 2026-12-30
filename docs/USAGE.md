@@ -115,3 +115,14 @@ QEMU reports QPU unavailable.
 With Maps closed and the LCD on, `mapbench gl stages` measures application drawing through display transfer
 completion. See [setup and control runs](modules/maps.md#lcd-stage-timings-2026-12-29).
 Use [serial and stream](modules/maps.md#continuous-lcd-benchmark) to compare LCD overlap across 30 consecutive frames.
+
+## Nearby walks in Japan
+In **A → Japan...**, select a city with [navigation files](modules/maps-japan.md#nearby-search-and-walking).
+Use **R** to set a planning start, then **S** and Enter to find nearby places.
+Try `cafe` or leave the query empty. Select a result with the arrows and Enter.
+Use **D** to toggle routing and **L** to inspect steps. **Direct** measures a straight line.
+**Path** covers only connected paths between nearby mapped nodes. **Gaps** adds up
+the two straight-line offsets to those nodes. Check access at both ends yourself.
+Station interiors and underground connections can be missing, so even nearby
+destinations can have long detours. Search and routing are local to a single cell
+and its overlap. The map remains usable without these files.

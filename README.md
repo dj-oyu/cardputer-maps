@@ -72,3 +72,6 @@ of Git. Software is [MIT](LICENSE). Map data has separate terms.
 * © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL
 * [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/), public domain
 * [Project PLATEAU](https://www.mlit.go.jp/plateau/faq/), MLIT building data for Tokyo and Sapporo adapted for the map
+
+### Nearby search in Japan
+Install the [optional navigation files](docs/modules/maps-japan.md#nearby-search-and-walking) to search for facilities and plan short walks within the selected national map cell. Coverage depends on the installed extracts. Use **S** for search and **L** for directions.

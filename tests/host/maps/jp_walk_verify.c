@@ -1,0 +1,178 @@
+/* Exercise the WPC1 walk reader on byte-aligned spans. */
+#include "jp_nav.h"
+#include <assert.h>
+#include <cz/kernel.h>
+#include <cz/mem.h>
+#include <limits.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static int allocations, yields;
+static bool fail;
+void *cz_calloc(size_t n, size_t width)
+{
+    if (fail) return NULL;
+    ++allocations;
+    return calloc(n,width);
+}
+void cz_free(void *p)
+{
+    if (p) --allocations;
+    free(p);
+}
+u64 cz_time_us(void)
+{
+    static u64 t;
+    return t += 500;
+}
+void cz_yield(void) { ++yields; }
+
+static void write_pair(u8 *p, unsigned id, int x, int y)
+{
+    p[4*id] = (u8)x;
+    p[4*id+1] = (u8)((u16)x >> 8);
+    p[4*id+2] = (u8)y;
+    p[4*id+3] = (u8)((u16)y >> 8);
+}
+
+static cz_map_point_t route[512];
+static int metres;
+#define P(x,y) ((cz_map_point_t){(x),(y)})
+#define PLAN(g,a,b) cz_jp_walk(g,a,b,route,512,&metres)
+
+static void example(void)
+{
+    u8 data[65];
+    u8 *v = data+1, *e = data+33;
+    cz_jp_cell_t g = {.vertices=v, .edges=e, .nvertices=8, .nedges=7};
+    /* The first two vertices belong to a tiny separate path which lies
+     * closer to the pin at (0,0). The larger path serves both points. */
+    write_pair(v,0,0,0);
+    write_pair(v,1,0,20);
+    write_pair(v,2,0,-10);
+    write_pair(v,3,100,90);
+    write_pair(v,4,200,-10);
+    write_pair(v,5,300,-10);
+    write_pair(v,6,150,-10);
+    write_pair(v,7,300,-10);
+    write_pair(e,0,0,1);
+    write_pair(e,1,2,3);
+    write_pair(e,2,3,4);
+    write_pair(e,3,4,5);
+    write_pair(e,4,2,6);
+    write_pair(e,5,6,4);
+    write_pair(e,6,5,7);
+    fail = true;
+    assert(PLAN(&g,P(0,0),P(300,0)) == -CZ_ENOMEM);
+    fail = false;
+    assert(PLAN(&g,P(0,0),P(300,0)) == 4 && metres == 300);
+    assert(route[0].north == -10 && route[1].east == 150 && route[3].east == 300);
+    assert(allocations == 1);
+    fail = true; /* GNSS update reuses the adjacency and work space. */
+    assert(PLAN(&g,P(300,0),P(0,0)) == 4 && metres == 300);
+    assert(route[0].east == 300 && route[2].east == 150 && route[3].north == -10);
+    assert(PLAN(&g,P(0,0),P(0,20)) == 2 && metres == 20);
+    assert(PLAN(&g,P(0,0),P(0,0)) == 1 && !metres);
+    assert(PLAN(&g,P(0,-135),P(300,-10)) == 4);
+    assert(PLAN(&g,P(0,-136),P(300,-10)) == -CZ_ENOENT && !metres);
+    assert(PLAN(&g,P(INT_MIN,INT_MAX),P(0,0)) == -CZ_ENOENT);
+    route[0].east = 5000;
+    assert(cz_jp_walk(&g,P(0,0),P(300,0),route,3,&metres) == -CZ_ENOSPC);
+    assert(route[0].east == 5000 && !metres);
+    assert(cz_jp_walk(&g,P(0,0),P(0,0),NULL,3,&metres) == -CZ_EINVAL);
+    assert(cz_jp_walk(&g,P(0,0),P(0,0),route,3,NULL) == -CZ_EINVAL);
+    fail = false;
+    cz_jp_walk_reset();
+    assert(allocations == 0);
+
+    /* Equal positions at a bridge crossing are not a graph junction. */
+    g.nvertices=4;
+    g.nedges=2;
+    write_pair(v,0,-300,0);
+    write_pair(v,1,0,0);
+    write_pair(v,2,0,0);
+    write_pair(v,3,0,300);
+    assert(PLAN(&g,P(-300,0),P(0,300)) == -CZ_EHOSTUNREACH);
+    cz_jp_walk_reset();
+    write_pair(e,1,2,4);
+    assert(PLAN(&g,P(0,0),P(0,300)) == -CZ_EINVAL);
+    write_pair(e,1,2,2);
+    assert(PLAN(&g,P(0,0),P(0,300)) == -CZ_EINVAL);
+    write_pair(e,1,2,3);
+    write_pair(v,0,-2049,0);
+    assert(PLAN(&g,P(0,0),P(0,300)) == -CZ_EINVAL);
+    assert(!allocations);
+    g.nedges=0;
+    assert(PLAN(&g,P(0,0),P(0,300)) == -CZ_ENODEV);
+    assert(PLAN(NULL,P(0,0),P(0,300)) == -CZ_ENODEV);
+}
+
+/* Compare all endpoint pairs against an independent all-pairs solver.
+ * The chain guarantees reachability. Extra links create competing paths. */
+static void pairs(void)
+{
+    enum { N=32 };
+    u8 v[4*N], e[4*N*N];
+    int dist[N][N];
+    cz_map_point_t p[N];
+    unsigned m=0;
+    for (int i=0;i<N;i++) {
+        p[i]=P((i*733)%1201-600,(i*919)%1601-800);
+        write_pair(v,i,p[i].east,p[i].north);
+        dist[i][i]=0;
+        for (int j=0;j<i;j++) {
+            int d=100000000;
+            if (j==i-1 || (i*7+j*17)%11<2) {
+                write_pair(e,m++,i,j);
+                d=(int)round(10*hypot(p[i].east-p[j].east,p[i].north-p[j].north));
+            }
+            dist[i][j]=dist[j][i]=d;
+        }
+    }
+    for (int k=0;k<N;k++)
+        for (int i=0;i<N;i++)
+            for (int j=0;j<N;j++)
+                if (dist[i][k]+dist[k][j]<dist[i][j]) dist[i][j]=dist[i][k]+dist[k][j];
+    cz_jp_cell_t g={.vertices=v,.edges=e,.nvertices=N,.nedges=m};
+    for (int i=0;i<N;i++) {
+        for (int j=0;j<N;j++) {
+            int n=PLAN(&g,p[i],p[j]);
+            assert(n>0 && n<=N && metres==(dist[i][j]+5)/10);
+            assert(route[0].east==p[i].east && route[0].north==p[i].north);
+            assert(route[n-1].east==p[j].east && route[n-1].north==p[j].north);
+        }
+    }
+    cz_jp_walk_reset();
+}
+
+static void large(void)
+{
+    /* Largest representable vertex id and large aggregate distance, with
+     * different hub spokes competing for decrease-key heap positions. */
+    enum { N=65535 };
+    u8 *v=malloc(4*N), *e=malloc(4*N);
+    assert(v && e);
+    cz_jp_cell_t g = {.vertices=v, .edges=e, .nvertices=N, .nedges=N-1};
+    write_pair(v,0,-2048,-2048);
+    write_pair(v,N-1,2048,2048);
+    for (int i=1;i<N-1;i++) write_pair(v,i,(i%4095)-2047,-1800);
+    for (int i=1;i<N;i++) write_pair(e,i-1,0,i);
+    assert(PLAN(&g,P(-2048,-2048),P(2048,2048)) == 2 && metres == 5793);
+    assert(yields>0);
+    cz_jp_walk_reset();
+    for (int i=1;i<N;i++) write_pair(e,i-1,i-1,i);
+    assert(PLAN(&g,P(-2048,-2048),P(2048,2048)) == -CZ_ENOSPC && !metres);
+    cz_jp_walk_reset();
+    assert(!allocations);
+    free(v);
+    free(e);
+}
+
+int main(void)
+{
+    example();
+    pairs();
+    large();
+    puts("National walk: disconnected snaps, shortest paths, cache, malformed and large cells passed");
+}

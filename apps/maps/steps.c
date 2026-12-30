@@ -63,7 +63,7 @@ bool cz_map_inspect(const cz_map_point_t *p, int n, int metres,
                 snprintf(values[i],28,"at %d m",steps[i].metres);
         }
         char title[42];
-        snprintf(title,sizeof title,"Walk %d m  ~%d min",metres,(metres+79)/80);
+        snprintf(title,sizeof title,"Path %d m  ~%d min",metres,(metres+79)/80);
         choice=cz_ui_menu_ex(title,items,items+cap,count,0);
         if (choice>=0) *focus=p[steps[choice].index];
     } else cz_ui_toast("Not enough memory",1500);

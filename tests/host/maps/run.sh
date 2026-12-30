@@ -43,3 +43,10 @@ build/maps-host/zip_view_verify
 ${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter -fsanitize=address,undefined \
     -Iinclude -Iapps/maps tests/host/maps/bookmark_verify.c apps/maps/saved.c -o build/maps-host/bookmark_verify
 build/maps-host/bookmark_verify
+
+${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+    -Iinclude -Iapps/maps tests/host/maps/jp_walk_verify.c apps/maps/jp_walk.c -lm -o build/maps-host/jp_walk_verify
+build/maps-host/jp_walk_verify
+${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+    -Iinclude -Iapps/maps tests/host/maps/jp_find_verify.c -lm -o build/maps-host/jp_find_verify
+build/maps-host/jp_find_verify

@@ -64,3 +64,6 @@ python3 -B tools/maps/fetch.py --japan
 * © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)、ODbL
 * [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/)、パブリックドメイン
 * [Project PLATEAU](https://www.mlit.go.jp/plateau/faq/)、国土交通省の東京・札幌の建築物データを地図向けに加工
+
+### 全国地図での周辺検索
+[追加データ](docs/modules/maps-japan.md#nearby-search-and-walking)を入れた地域では、全国地図の選択区画内で **S** から施設検索、**L** から徒歩経路の手順表示ができます。探索範囲は周辺に限られます。
