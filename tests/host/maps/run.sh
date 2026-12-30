@@ -32,3 +32,7 @@ ${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined \
     -ffunction-sections -fdata-sections "$discard" -Iinclude -Iapps/maps tests/host/maps/city_verify.c \
     apps/maps/sd_stream.c -lm -o build/maps-host/city_verify
 build/maps-host/city_verify
+# Simulate the cooperative worker, including a foreground request during inflate.
+${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -pthread \
+    -Iinclude -Iapps/maps tests/host/maps/zip_verify.c -o build/maps-host/zip_verify
+build/maps-host/zip_verify

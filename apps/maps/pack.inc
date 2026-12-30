@@ -36,6 +36,8 @@ static bool jp_load(void)
 
 void cz_map_japan_close(void)
 {
+    zip_stop();
+    zip_clear();
     cz_free(jp_index);
     jp_index=NULL;
     jp_cells=0;

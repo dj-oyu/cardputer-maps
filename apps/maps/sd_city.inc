@@ -33,12 +33,16 @@ static bool read_exact_file(const char *path, u8 *p, unsigned n) {
     return ok;
 }
 
+static void zip_stop(void);
+static void zip_clear(void);
 #include "pack.inc"
 
 static sd_cell_t neighbours[MAP_CELLS];
 static u8 *jp_data[MAP_CELLS];
 static unsigned jp_ram;
 #include "zip_cell.inc"
+#include "zip_cache.inc"
+#include "zip_worker.inc"
 static int shift_x[MAP_CELLS],shift_y[MAP_CELLS];
 static int jp_slot(int x,int y)
 {
@@ -48,9 +52,12 @@ static int jp_slot(int x,int y)
 }
 
 static void close_stream(void) {
-    if (jp_data[0]) sd_stream_close();
+    if (jp_data[0]) {
+        zip_predict(0,0,0,0);
+        sd_stream_close();
+    }
     for (int i=0;i<MAP_CELLS;i++) {
-        cz_free(jp_data[i]);
+        zip_release(jp_data[i]);
         jp_data[i]=NULL;
     }
     jp_ram=0;
@@ -89,46 +96,51 @@ static bool append_cell(const u8 *r, int dx, int dy, unsigned *used)
     int slot=jp_slot(dx,dy);
     int sx=(int)round(dx*2783*cos(pack->grid.lat_e7*(3.141592653589793/1800000000.0))*8);
     int sy=dy*22188;
-    char path[64];
-    snprintf(path,sizeof path,"/sd/maps/japan/g%03u.%s",r32(r+4),jp_zip ? "zip" : "bin");
-    cz_file_t *file;
-    if (cz_open(path,CZ_O_RDONLY,&file)<0) return false;
+    cz_file_t *file=NULL;
     unsigned base=pos+((38*n+4095u)&~4095u), start=*used;
-    u8 *tmp=cz_malloc(38*n);
-    u8 *payload=NULL;
-    if (!tmp || cz_fsize(file)>0x7fffffff) goto fail;
+    u8 *tmp=NULL, *payload=NULL;
+    const u8 *meta;
     if (jp_zip) {
-        if (bytes>16u*1024*1024 || bytes>80u*1024*1024-jp_ram) goto fail;
-        payload=cz_malloc(bytes);
-        if (!payload || !zip_cell(file,r,tmp,payload)) goto fail;
-        cz_close(file);
-        file=NULL;
+        if (bytes>80u*1024*1024-jp_ram) return false;
+        meta=zip_acquire(r,&payload);
+        if (!meta) return false;
         base=0;
-    } else if (base+bytes>cz_fsize(file) ||
-        cz_seek(file,pos,CZ_SEEK_SET)!=pos || cz_read(file,tmp,38*n)!=38*n ||
-        crc(tmp,32*n)!=r32(r+20) || crc(tmp+32*n,6*n)!=r32(r+24)) goto fail;
+    } else {
+        char path[64];
+        snprintf(path,sizeof path,"/sd/maps/japan/g%03u.bin",r32(r+4));
+        if (cz_open(path,CZ_O_RDONLY,&file)<0) return false;
+        tmp=cz_malloc(38*n);
+        if (!tmp || cz_fsize(file)>0x7fffffff || base+bytes>cz_fsize(file) ||
+            cz_seek(file,pos,CZ_SEEK_SET)!=pos || cz_read(file,tmp,38*n)!=38*n ||
+            crc(tmp,32*n)!=r32(r+20) || crc(tmp+32*n,6*n)!=r32(r+24)) goto fail;
+        meta=tmp;
+    }
     for (unsigned i=0;i<n;i++) {
-        u8 *q=tmp+32*i, *b=tmp+32*n+6*i;
+        const u8 *q=meta+32*i, *b=meta+32*n+6*i;
+        i16 xy[2];
+        bool shifted=q[8]==7 && slot;
         u32 size=r32(q+24),off=r32(q+20);
         if (!size || size>32768 || size>bytes || off>bytes-size ||
             (q[8]!=1 && q[8]!=7) || (q[8]==7 ? q[9]!=255 : q[9]>3)) goto fail;
         for (int a=0;a<2;a++)
             if ((i32)r32(q+a*4)<-9 || (i32)r32(q+a*4)>9) goto fail;
-        if (q[8]==7 && slot) {
+        if (shifted) {
             int x=(i16)r16(b)+sx/8,y=(i16)r16(b+2)+sy/8;
             int pad=520+r16(b+4);
             if (x<pack->grid.west-pad || x>pack->grid.east+pad ||
                 y<pack->grid.south-pad || y>pack->grid.north+pad) continue;
             if (x < -32768 || x>32767 || y < -32768 || y>32767) goto fail;
-            i16 xy[2]={(i16)x,(i16)y};
-            memcpy(b,xy,4);
+            xy[0]=(i16)x;
+            xy[1]=(i16)y;
         }
         if (*used>=65535) goto fail;
-        q[11]=(u8)slot;
+        u8 *dst=idx+32*(*used), *bounds=chunk_bounds+6*(*used);
+        memcpy(dst,q,32);
+        dst[11]=(u8)slot;
         off+=slot*MAP_CELL_BYTES;
-        memcpy(q+20,&off,4);
-        memcpy(idx+32*(*used),q,32);
-        memcpy(chunk_bounds+6*(*used),b,6);
+        memcpy(dst+20,&off,4);
+        memcpy(bounds,b,6);
+        if (shifted) memcpy(bounds,xy,4);
         ++*used;
     }
     neighbours[slot]=(sd_cell_t){file,base,bytes};
@@ -141,7 +153,7 @@ static bool append_cell(const u8 *r, int dx, int dy, unsigned *used)
 fail:
     *used=start;
     cz_free(tmp);
-    cz_free(payload);
+    zip_release(payload);
     if (file) cz_close(file);
     return false;
 }
@@ -397,7 +409,23 @@ static bool prepare_view(bool city) {
             if (!building_radius) return false;
         }
     }
-    if (stream_mode && have_previous && previous_view.mpp == cz_map_view.mpp &&
+    if (jp_data[0]) {
+        /* Predict in map metres after rotation, not from keyboard direction.
+         * A start next to a boundary can cross on the very first key. */
+        const cz_map_grid_t *g=&pack->grid;
+        int dx=have_previous ? c.east-previous_view.center.east : 0;
+        int dy=have_previous ? c.north-previous_view.center.north : 0;
+        int x=0,y=0;
+        if (!have_previous) {
+            x=(c.east>=g->east-128)-(c.east<=g->west+128);
+            y=(c.north>=g->north-128)-(c.north<=g->south+128);
+        } else if (dx || dy) {
+            x=(dx>0 && c.east>=g->east-900)-(dx<0 && c.east<=g->west+900);
+            y=(dy>0 && c.north>=g->north-900)-(dy<0 && c.north<=g->south+900);
+        }
+        if (!have_previous || dx || dy)
+            zip_predict(g->lon_e7/250000,g->lat_e7/250000,x,y);
+    } else if (stream_mode && have_previous && previous_view.mpp == cz_map_view.mpp &&
         previous_view.sine == cz_map_view.sine && previous_view.cosine == cz_map_view.cosine) {
         int dx = c.east - previous_view.center.east, dy = c.north - previous_view.center.north;
         if ((dx || dy) && dx >= -256 && dx <= 256 && dy >= -256 && dy <= 256) {

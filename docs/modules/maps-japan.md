@@ -75,7 +75,19 @@ member named XXXX-YYYY uses DEFLATE with no extra fields or data descriptor.
 It contains the index, bounds and geometry without inter-section padding.
 The CardputerOS build uses net/tls/inflate.h to decode the current cell and
 its neighbours into RAM, checking size and CRC before rendering. Geometry
-is capped at 16 MiB per cell and 80 MiB total plus metadata and scratch.
+is capped at 16 MiB per cell and 80 MiB per active view. The session cache
+retains up to 24 cells and 96 MiB including metadata and in-flight output.
+The national index, view-local records and temporary compressed input are
+separate. Mounted cells stay pinned. Unpinned cells are evicted in order
+of last use. Each remount builds its own translated indices and bounds.
+
+Within 900 m of an approaching boundary the map uses the world-space
+pan or fix delta to queue the next strip of three cells (five diagonally).
+A new view within 128 m of an edge can start before the first movement.
+A single low-priority worker sleeps when its queue is empty. Turning
+replaces queued requests. A matching foreground read joins an active
+decode. A failed prefetch never publishes partial data. Closing Maps
+joins the worker before freeing the cache and the index.
 No extracted files are written. A standalone SDK without the OS inflater
 can load only the uncompressed format.
 
