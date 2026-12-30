@@ -374,3 +374,16 @@ each, Shin-Sapporo 17664 B, compared with 2189264 B each in JWA2.
 The coordinate sequence CRC32 values matched the uncached baseline on all
 four routes. Repeat and shifted-start queries decoded zero additional graph
 streams when the corridor was unchanged.
+
+### Building order and clipping
+
+When north is up, depth is a positive multiple of the signed Y coordinate.
+Two stable byte passes on Y preserve the same tie order as the general
+four-pass depth sort. Building records carry their own origins. Only the
+road and label passes need to decode the tile origin.
+
+Mesh rejection compares projected coordinates before the final scale
+division. With truncation toward zero, the first rejected pixel lies
+one pixel beyond each inclusive padded limit. The host city test checks
+these decisions against pixel projection at six scales, including both
+fractional scales. No pack layout or vertex data changes are required.

@@ -567,13 +567,23 @@ static cz_map_pixel_t project_point(int x, int y, int h) {
  * one vertex, and a mesh spanning the viewport still goes through. */
 static bool mesh_outside(const u8 *xyz, unsigned n, int east, int north)
 {
+    const cz_map_view_t *v = &cz_map_view;
+    const int units = 2 * cz_map_mpp4(v->mpp);
+    /* Integer projection truncates towards zero. Compare at the first
+     * excluded pixel on each side, before dividing by the pixel scale. */
+    const int right = 163 * units;
+    const int top = (CZ_MAP_CY - CZ_MAP_TOP + 3) * units;
+    const int bottom = (CZ_MAP_BOTTOM - CZ_MAP_CY + 3) * units;
+    east -= 8 * v->center.east;
+    north -= 8 * v->center.north;
     unsigned sides = 15;
     for (unsigned i = 0; i < n; ++i, xyz += 6) {
-        cz_map_pixel_t at = project_point(east + (i16)r16(xyz),
-                                          north + (i16)r16(xyz + 2),
-                                          (i16)r16(xyz + 4));
-        sides &= (at.x < -2) | ((at.x > 322) << 1) |
-                 ((at.y < CZ_MAP_TOP - 2) << 2) | ((at.y > CZ_MAP_BOTTOM + 2) << 3);
+        i64 x = east + (i16)r16(xyz), y = north + (i16)r16(xyz + 2);
+        int h = (i16)r16(xyz + 4);
+        i64 dx = (x * v->cosine - y * v->sine) / 16384 + h / 6;
+        i64 dy = (x * v->sine + y * v->cosine) / 16384 + h / 2;
+        sides &= (dx <= -right) | ((dx >= right) << 1) |
+                 ((dy >= top) << 2) | ((dy <= -bottom) << 3);
         if (!sides)
             return false;
     }
@@ -590,7 +600,9 @@ static int view_depth(unsigned i) {
 
 /* Sort signed depth descending. Flipping every bit except the sign bit
  * gives an ascending unsigned key, including for negative depths. */
-static unsigned depth_byte(unsigned i, unsigned shift) {
+static inline unsigned depth_byte(unsigned i, unsigned shift, bool north_up) {
+    if (north_up)
+        return ((r16(chunk_bounds + 6*i + 2) ^ 0x7fffu) >> shift) & 255u;
     return (((u32)view_depth(i) ^ 0x7fffffffu) >> shift) & 255u;
 }
 
@@ -608,12 +620,14 @@ static void order_buildings(void) {
     /* CMP1 limits entries to 65535. The original four bytes per entry
      * hold two u16 lists, and even the final prefix sum fits in u16.
      * Stable low-to-high passes preserve pack order for equal depths.
-     * Four swaps leave the result at the original address. */
+     * An even number of swaps leaves the result at the original address. */
     u16 *src = building_order, *dst = building_order + pack->entries;
-    for (unsigned shift = 0; shift < 32; shift += 8) {
+    /* Positive scaling preserves signed Y order, including ties. */
+    bool north_up = !cz_map_view.sine && cz_map_view.cosine > 0;
+    for (unsigned shift = 0; shift < (north_up ? 16u : 32u); shift += 8) {
         u16 next[256] = {0};
         for (unsigned j = 0; j < building_count; ++j)
-            ++next[depth_byte(src[j], shift)];
+            ++next[depth_byte(src[j], shift, north_up)];
         unsigned base = 0;
         for (unsigned k = 0; k < 256; ++k) {
             unsigned n = next[k];
@@ -622,7 +636,7 @@ static void order_buildings(void) {
         }
         for (unsigned j = 0; j < building_count; ++j) {
             u16 i = src[j];
-            dst[next[depth_byte(i, shift)]++] = i;
+            dst[next[depth_byte(i, shift, north_up)]++] = i;
         }
         u16 *swap = src;
         src = dst;
@@ -729,7 +743,11 @@ static bool draw_stream(bool city) {
             u8 *q = idx + 32 * i;
             if (q[8] != (pass < 7 ? 1 : pass == 7 ? 7 : 2))
                 continue;
-            int x = chunk_origin(q, 0), y = chunk_origin(q, 1);
+            int x = 0, y = 0;
+            if (pass != 7) {
+                x = chunk_origin(q, 0);
+                y = chunk_origin(q, 1);
+            }
             const u8 *a = sd_stream_data(r32(q + 20), r32(q + 24));
             if (!a)
                 return false;

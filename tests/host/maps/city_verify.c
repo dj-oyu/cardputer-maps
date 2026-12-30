@@ -319,6 +319,30 @@ static void check_mesh_edges(void)
     cz_map_view.sine=16384;
     assert(!mesh_outside(xyz, 2, 0, 0));
     assert(mesh_outside(xyz, 2, 0, 8*170));
+
+    /* Differential check against the full pixel projection. */
+    const int scales[] = {-2, -1, 1, 2, 8, 16};
+    u32 seed = 99;
+    for (unsigned k = 0; k < CZ_ARRAY_SIZE(scales); ++k) {
+        cz_map_view = (cz_map_view_t){.mpp=scales[k], .cosine=13085, .sine=-9860};
+        for (unsigned t = 0; t < 4096; ++t) {
+            unsigned sides = 15, n = 1 + t % 3;
+            for (unsigned j = 0; j < n; ++j) {
+                for (int c = 0; c < 3; ++c) {
+                    seed = seed * 1664525u + 1013904223u;
+                    u16 v = (u16)((int)(seed >> 17) - 16384);
+                    xyz[6*j+2*c] = (u8)v;
+                    xyz[6*j+2*c+1] = v >> 8;
+                }
+                const u8 *a = xyz + 6*j;
+                cz_map_pixel_t at = project_point(113 + (i16)r16(a), -79 + (i16)r16(a+2),
+                                                  (i16)r16(a+4));
+                sides &= (at.x < -2) | ((at.x > 322) << 1) |
+                         ((at.y < CZ_MAP_TOP-2) << 2) | ((at.y > CZ_MAP_BOTTOM+2) << 3);
+            }
+            assert(mesh_outside(xyz,n,113,-79) == (sides != 0));
+        }
+    }
 }
 
 #if __has_include(<cz/smp.h>)
