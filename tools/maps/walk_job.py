@@ -11,7 +11,7 @@ import tempfile
 import time
 import zlib
 
-from national import BASE, fetch
+from national import BASE, REGIONS, fetch
 
 
 def verify(out):
@@ -47,7 +47,7 @@ def verify(out):
 
 
 def main(region):
-    if region not in ("kanto", "hokkaido"):
+    if region not in REGIONS:
         raise ValueError(region)
     out = Path("build/walk")
     out.parent.mkdir(exist_ok=True)
@@ -62,7 +62,7 @@ def main(region):
         print(stats)
         before = shutil.disk_usage(tmp).free
         peak = 0
-        job = subprocess.Popen([sys.executable, "-uB", "tools/maps/japan_walk2.py",
+        job = subprocess.Popen([sys.executable, "-uB", "tools/maps/japan_walk2.py", "--merge-ids",
                                 "--out", str(out), str(src)], env=dict(os.environ, TMPDIR=str(Path(tmp).resolve())))
         while True:
             try:
@@ -78,7 +78,8 @@ def main(region):
         r = resource.getrusage(resource.RUSAGE_CHILDREN)
         stats.update(convert_s=round(end-t, 2), peak_rss_kib=r.ru_maxrss,
                      cpu_s=round(r.ru_utime+r.ru_stime, 2), disk_growth_bytes=peak,
-                     output_bytes=sum(p.stat().st_size for p in out.iterdir()))
+                     merge_bytes=(out/"merge.ids").stat().st_size,
+                     output_bytes=sum(p.stat().st_size for p in out.iterdir() if p.name!="merge.ids"))
         stats.update(verify(out))
         stats["verify_s"] = round(time.monotonic()-end, 2)
         result = json.dumps(stats, sort_keys=True)

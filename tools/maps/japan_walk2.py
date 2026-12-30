@@ -29,16 +29,23 @@ BORDER = struct.Struct("<HQ")
 ENTRY = struct.Struct("<IH")
 IDENTITY = struct.Struct("<q")
 BUCKETS = 128
-EXTRA = {"steps", "pedestrian", "footway", "path"}
+EXTRA = {"steps", "pedestrian", "footway", "path", "corridor", "elevator"}
+RESTRICTED = {"ticket", "restricted", "use_sidepath", "members", "employees"}
+
+
+def public(t):
+    return (allowed(t) and t.get("access") not in RESTRICTED and t.get("foot") not in RESTRICTED
+            and t.get("fee") != "yes" and t.get("barrier") not in (
+                "ticket_gate", "turnstile", "full-height_turnstile", "full_height_turnstile")
+            and t.get("railway") != "ticket_gate")
+
 
 
 def walkable(t):
     road = t.get("highway")
     if not road or road in ("construction", "proposed", "motorway", "motorway_link"):
         return False
-    if not allowed(t) or t.get("area") == "yes" or t.get("fee") == "yes":
-        return False
-    if t.get("access") in ("ticket", "restricted") or t.get("foot") in ("ticket", "restricted"):
+    if not public(t) or t.get("area") == "yes":
         return False
     # NET2 represents undirected walks only. Do not reverse a one-way path.
     if (t.get("oneway:foot", "no") != "no" or t.get("conveying", "no") != "no"
@@ -48,7 +55,7 @@ def walkable(t):
     if (t.get("tunnel", "no") != "no" or t.get("indoor", "no") != "no"
             or t.get("level", "0") != "0" or t.get("location") == "underground"):
         return explicit or road in EXTRA
-    return explicit or road in WALK
+    return explicit or road in WALK or road in EXTRA
 
 
 def home(x, y):
@@ -66,7 +73,7 @@ class Stage:
     def __init__(self, files, stats):
         self.files, self.stats = files, stats
         self.restricted = set()
-        self.entrances = set()
+        self.entrances = {}
 
     def add(self, key, data):
         bucket = ((key & 65535) + 17 * (key >> 16)) % BUCKETS
@@ -80,11 +87,12 @@ class Stage:
         if not p:
             return
         uid, x, y, _ = p
-        if not allowed(t) or t.get("barrier") in ("ticket_gate", "turnstile", "full-height_turnstile"):
+        # Never connect different OSM nodes by geographic proximity, even
+        # for a lift or an entrance. Only shared references provide access.
+        if not public(t):
             self.restricted.add(uid)
-            return
-        if t.get("entrance") in ("main", "yes"):
-            self.entrances.add(uid)
+        elif t.get("entrance") in ("main", "yes", "shop", "secondary"):
+            self.entrances[uid] = {"main": 0, "shop": 1, "yes": 2, "secondary": 3}[t["entrance"]]
         record = poi(t)
         if record:
             self.place(uid, x, y, record)
@@ -96,7 +104,8 @@ class Stage:
             return
         points = get_points()
         if record and points and all(points):
-            entrance = next((p for p in points if p[0] in self.entrances), None)
+            entrance = min((p for p in points if p[0] in self.entrances),
+                           key=lambda p: self.entrances[p[0]], default=None)
             if entrance:
                 _, x, y, _ = entrance
                 self.stats["mapped_entrances"] += 1
@@ -106,6 +115,11 @@ class Stage:
             self.place(-uid, x, y, record)
         if not walking:
             return
+        if t.get("highway") in ("corridor", "elevator"):
+            if not points or not points[0] or not points[-1] or points[0][0] == points[-1][0]:
+                # Do not route around a lift shaft or a concourse polygon.
+                return
+            self.stats["station_ways"] += 1
         for a, b in zip(points, points[1:]):
             if not a or not b:
                 self.stats["missing_segments"] += 1
@@ -157,7 +171,7 @@ def pbf_input(path, stage):
     Reader().apply_file(str(path), locations=True, idx="sparse_mem_array")
 
 
-def encode(x, y, records, stats):
+def encode(x, y, records, stats, node_ids=None):
     lon0, lat0 = x*250000+125000, y*250000+125000
     dx = 111320 * math.cos(math.radians(lat0/1e7))
 
@@ -201,6 +215,10 @@ def encode(x, y, records, stats):
         for uid in sorted(border):
             graph.extend(BORDER.pack(ids[uid], uid))
         stats.update(vertices=len(ids), edges=len(edges), border_vertices=len(border))
+        stats["max_vertices"] = max(stats["max_vertices"], len(ids))
+        stats["max_edges"] = max(stats["max_edges"], len(edges))
+    if node_ids is not None:
+        node_ids.extend(ids.keys())
     return places, graph
 
 
@@ -273,7 +291,7 @@ def compress_layer(data, stats):
     return data, blob
 
 
-def write(paths, out, dataset, stats):
+def write(paths, out, dataset, stats, merge_ids=False):
     rows, sizes = {}, []
     shard, file = -1, None
 
@@ -298,16 +316,25 @@ def write(paths, out, dataset, stats):
         stats["raw"] += len(data)
         return offset, len(blob) | shard << 22, len(data), zlib.crc32(data)
 
+    sidecar = (out/"merge.ids").open("xb") if merge_ids else None
     try:
         for path in paths:
             for key, records in read_bucket(path).items():
                 x, y = key & 65535, key >> 16
-                places, graph = encode(x, y, records, stats)
+                node_ids = [] if sidecar else None
+                places, graph = encode(x, y, records, stats, node_ids)
+                if node_ids:
+                    packed = zlib.compress(struct.pack(f"<{len(node_ids)}Q", *node_ids), 1)
+                    sidecar.write(struct.pack("<HHI", x, y, len(packed)))
+                    sidecar.write(packed)
+                    stats["merge_bytes"] += len(packed) + 8
                 p, g = store(places, "poi_bytes"), store(graph, "graph_bytes")
                 rows[key] = ROW.pack(x, y, *p, *g)
                 sizes.append((p[1] & (LIMIT-1)) + (g[1] & (LIMIT-1)))
             path.unlink()
     finally:
+        if sidecar:
+            sidecar.close()
         if file:
             file.close()
     if not 0 < len(rows) <= 100000:
@@ -321,7 +348,7 @@ def write(paths, out, dataset, stats):
                  sd_bytes=len(index)+INDEX.size+sum(sizes)+(shard+1)*SHARD_HEADER.size)
 
 
-def build(sources, out, tmp=None):
+def build(sources, out, tmp=None, merge_ids=False):
     if out.exists():
         raise FileExistsError(out)
     stats = Counter()
@@ -341,11 +368,11 @@ def build(sources, out, tmp=None):
                 reader(path, Stage(files, stats))
         stats["scratch_bytes"] = sum(p.stat().st_size for p in paths)
         stats["stage_s"] = round(time.monotonic()-start, 3)
-        stamp = hashlib.sha256(b"JWA2-CHN2" + b"".join(bytes.fromhex(h["sha256"]) for h in hashes))
+        stamp = hashlib.sha256(b"JWA2-CHN2-station" + b"".join(bytes.fromhex(h["sha256"]) for h in hashes))
         dataset = struct.unpack("<II", stamp.digest()[:8])
         out.mkdir(parents=True)
         (out/"walk2-license.txt").write_text(NOTICE, encoding="utf-8")
-        write(paths, out, dataset, stats)
+        write(paths, out, dataset, stats, merge_ids)
         stats["total_s"] = round(time.monotonic()-start, 3)
         (out/"walk2-sources.json").write_text(json.dumps(
             dict(inputs=hashes, totals=stats), indent=2)+"\n", encoding="utf-8")
@@ -357,5 +384,7 @@ if __name__ == "__main__":
     parser.add_argument("sources", type=Path, nargs="+")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--tmp", type=Path)
+    parser.add_argument("--merge-ids", action="store_true",
+                        help="emit merge.ids for regional reconciliation on PC only")
     args = parser.parse_args()
-    print(json.dumps(build(args.sources, args.out, args.tmp)))
+    print(json.dumps(build(args.sources, args.out, args.tmp, args.merge_ids)))
