@@ -97,10 +97,12 @@ of last use. Each remount builds its own translated indices and bounds.
 
 Within 900 m of an approaching boundary the map uses the world-space
 pan or fix delta to queue the next strip of three cells (five diagonally).
-A single low-priority worker sleeps when its queue is empty. At each
-compressed input refill (up to 1 KiB), the inflater checks whether to
-yield to a runnable thread. This lets the renderer resume its V3D
-completion checks before the next 32 KiB output block fills. Turning
+A low-priority thread on core 0 sleeps when its queue is empty. It reads
+compressed bytes from SD and publishes a cache entry only after validation.
+On CardputerOS, cz_away runs the DEFLATE and CRC work for each entry on an
+available compute core. The decode owns its input and output until it
+returns. At input refills and output blocks, cz_breathe lets it move between
+cores or yield on core 0 when other threads need to run. Turning
 replaces queued requests. A matching foreground read joins an active
 decode. A failed prefetch never publishes partial data. Closing Maps
 joins the worker before freeing the cache and the index.
@@ -109,7 +111,12 @@ can load only the uncompressed format.
 
 For both formats, the building pass skips a mesh only when all projected
 vertices lie beyond the same viewport edge, with a two-pixel guard for
-rounding. The projection includes elevation and rotation. An edge may
+rounding. The projection includes elevation and rotation. A batch holds
+up to 512 references to pinned meshes. The caller and available workers
+share projection and visibility tests in groups of 32 with cz_parallel_for.
+The caller submits visible meshes in depth order after the batch completes.
+File-backed chunks finish before the scratch span can be reused. The SDK
+without the SMP header computes the same decisions on the caller. An edge may
 cross the screen even when both endpoints are outside.
 
 JPN1 uses a 16-byte little-endian header (magic, row count, row size, CRC32

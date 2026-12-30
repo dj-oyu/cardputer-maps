@@ -84,13 +84,17 @@ static void close_stream(void) {
     active = -1;
 }
 static void init_crc(void) {
+    /* Only the map thread initializes this, before the first ZIP job.
+     * Later opens may overlap another core reading the same table. */
+    static bool ready;
+    if (ready) return;
     for (unsigned i = 0; i < 256; i++) {
         u32 x = i;
         for (int k = 0; k < 8; k++)
             x = (x >> 1) ^ ((x & 1) ? 0xedb88320u : 0);
         crc_table[i] = x;
     }
-
+    ready = true;
 }
 
 /* Append the visible border of a neighbour to the central cell. Offsets
@@ -601,6 +605,76 @@ static void order_buildings(void) {
 }
 
 static cz_map_pixel_t projected_vertices[2048];
+#if __has_include(<cz/smp.h>)
+#include <cz/smp.h>
+#endif
+
+/* The map thread owns the camera and the sorted list until the join.
+ * Each item reads only pinned geometry and writes distinct verdicts. */
+enum { MESH_BATCH = 512, MESH_GROUP = 32 };
+static struct mesh_ref {
+    const u8 *xyz;
+    int east, north;
+    u16 nv, nt;
+} meshes[MESH_BATCH];
+static bool outside[MESH_BATCH];
+
+static void project_meshes(void *arg, int item, int core)
+{
+    (void)core;
+    unsigned first = item * MESH_GROUP;
+    unsigned end = CZ_MIN(first + MESH_GROUP, *(const unsigned *)arg);
+    for (unsigned i = first; i < end; ++i) {
+        const struct mesh_ref *m = &meshes[i];
+        outside[i] = mesh_outside(m->xyz, m->nv, m->east, m->north);
+    }
+}
+
+static bool submit_meshes(unsigned n)
+{
+    unsigned groups = (n + MESH_GROUP - 1) / MESH_GROUP;
+#if __has_include(<cz/smp.h>)
+    if (groups > 1)
+        cz_parallel_for(groups, project_meshes, &n);
+    else
+#endif
+        for (unsigned i = 0; i < groups; ++i) project_meshes(&n, i, 0);
+
+    /* GL stays on the caller, in stable depth order. */
+    for (unsigned i = 0; i < n; ++i) {
+        if (outside[i]) continue;
+        const struct mesh_ref *m = &meshes[i];
+        int vx = m->east, vy = m->north;
+        unsigned nv = m->nv, nt = m->nt, before = building_triangles;
+        const u8 *xyz = m->xyz, *a = xyz + 6 * nv;
+        if (!map_mesh(xyz, a, nt, vx, vy))
+            return false;
+#if defined(CZ_MAP_BENCH) && defined(CZ_V3D_STALL_BENCH)
+        cz_map_pixel_t *p = projected_vertices;
+        /* Legacy visible triangle statistics only. */
+        for (unsigned j = 0; j < nv; j++, xyz += 6)
+            p[j] = project_point(vx + (i16)r16(xyz), vy + (i16)r16(xyz + 2),
+                                 (i16)r16(xyz + 4));
+        for (unsigned j = 0; j < nt; j++) {
+            const u8 *f = a + 8 * j;
+            cz_map_pixel_t t[3] = {p[r16(f)], p[r16(f + 2)], p[r16(f + 4)]};
+            if (((t[1].x - t[0].x) * (t[2].y - t[0].y) ==
+                     (t[2].x - t[0].x) * (t[1].y - t[0].y) ||
+                 (t[0].y < CZ_MAP_TOP && t[1].y < CZ_MAP_TOP && t[2].y < CZ_MAP_TOP) ||
+                 (t[0].y >= CZ_MAP_BOTTOM && t[1].y >= CZ_MAP_BOTTOM && t[2].y >= CZ_MAP_BOTTOM) ||
+                 (t[0].x < 0 && t[1].x < 0 && t[2].x < 0) ||
+                 (t[0].x >= 320 && t[1].x >= 320 && t[2].x >= 320)))
+                continue;
+            building_triangles++;
+        }
+#else
+        building_triangles += nt;
+#endif
+        drawn_count += building_triangles != before;
+    }
+    return true;
+}
+
 static bool draw_stream(bool city) {
     if (!prepare_view(city))
         return false;
@@ -620,6 +694,7 @@ static bool draw_stream(bool city) {
                 return false;
             used_v3d = city;
         }
+        unsigned pending = 0;
         unsigned limit = pass == 7 ? building_count : visible_count;
         for (unsigned slot = 0; slot < limit; slot++) {
             unsigned i = pass == 7 ? building_order[slot] : visible_index(slot);
@@ -665,7 +740,6 @@ static bool draw_stream(bool city) {
                     continue;
                 }
                 if (pass == 7) {
-                    unsigned before = building_triangles;
                     int vx = (int)r32(a + 8) - pack->x, vy = (int)r32(a + 12) - pack->y;
                     if (active==NATIONAL) {
                         vx+=shift_x[q[11]];
@@ -675,36 +749,13 @@ static bool draw_stream(bool city) {
                     if (nv > 2048)
                         return false;
                     const u8 *xyz = a + 20;
-                    a = xyz + 6 * nv;
-                    if (mesh_outside(xyz, nv, vx, vy)) {
-                        a += 8 * nt + 2 * (nv & 1);
-                        continue;
+                    meshes[pending++] = (struct mesh_ref){xyz, vx, vy, nv, nt};
+                    a = xyz + 6 * nv + 8 * nt + 2 * (nv & 1);
+                    /* A file-backed scratch span expires on the next data call. */
+                    if (pending == MESH_BATCH || (!jp_data[0] && !count)) {
+                        if (!submit_meshes(pending)) return false;
+                        pending = 0;
                     }
-                    if (!map_mesh(xyz, a, nt, vx, vy))
-                        return false;
-#if defined(CZ_MAP_BENCH) && defined(CZ_V3D_STALL_BENCH)
-                    /* Legacy visible triangle statistics only. */
-                    for (unsigned j = 0; j < nv; j++, xyz += 6)
-                        p[j] = project_point(vx + (i16)r16(xyz), vy + (i16)r16(xyz + 2),
-                                             (i16)r16(xyz + 4));
-                    for (unsigned j = 0; j < nt; j++) {
-                        const u8 *f = a + 8 * j;
-                        cz_map_pixel_t t[3] = {p[r16(f)], p[r16(f + 2)], p[r16(f + 4)]};
-                        if (((t[1].x - t[0].x) * (t[2].y - t[0].y) ==
-                                 (t[2].x - t[0].x) * (t[1].y - t[0].y) ||
-                             (t[0].y < CZ_MAP_TOP && t[1].y < CZ_MAP_TOP && t[2].y < CZ_MAP_TOP) ||
-                             (t[0].y >= CZ_MAP_BOTTOM && t[1].y >= CZ_MAP_BOTTOM && t[2].y >= CZ_MAP_BOTTOM) ||
-                             (t[0].x < 0 && t[1].x < 0 && t[2].x < 0) ||
-                             (t[0].x >= 320 && t[1].x >= 320 && t[2].x >= 320)))
-                            continue;
-                        building_triangles++;
-                    }
-#else
-                    building_triangles += nt;
-#endif
-                    a += 8 * nt;
-                    drawn_count += building_triangles != before;
-                    a += 2 * (nv & 1);
                     continue;
                 }
                 int nv = a[14], nt = a[15];
@@ -733,6 +784,7 @@ static bool draw_stream(bool city) {
                     }
             }
         }
+        if (pending && !submit_meshes(pending)) return false;
     }
     return true;
 }

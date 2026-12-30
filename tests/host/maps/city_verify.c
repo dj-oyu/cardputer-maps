@@ -274,10 +274,46 @@ static void check_mesh_edges(void)
     assert(mesh_outside(xyz, 2, 0, 8*170));
 }
 
+#if __has_include(<cz/smp.h>)
+void cz_parallel_for(int n, cz_par_fn fn, void *arg)
+{
+    /* Complete items out of order to check the join before drawing. */
+    while (n > 0) {
+        --n;
+        fn(arg, n, n % CZ_MAX_CORES);
+    }
+}
+#endif
+
+static unsigned expected;
+bool map_mesh(const u8 *xyz, const u8 *faces, unsigned count, int east, int north)
+{
+    assert(faces == xyz + 18 && count == 1 && east == 0);
+    assert(north == (int)expected);
+    expected += 2;
+    return true;
+}
+
+static void check_mesh_batches(void)
+{
+    static const u8 xyz[26] = {0};
+    cz_map_view = (cz_map_view_t){.cosine=16384, .mpp=1};
+    for (unsigned i = 0; i < MESH_BATCH; ++i)
+        meshes[i] = (struct mesh_ref){xyz, i % 2 ? 2000 : 0, i, 3, 1};
+    const unsigned sizes[] = {1, MESH_GROUP, MESH_GROUP + 1, MESH_BATCH};
+    for (unsigned i = 0; i < CZ_ARRAY_SIZE(sizes); ++i) {
+        expected = building_triangles = drawn_count = 0;
+        assert(submit_meshes(sizes[i]));
+        assert(expected == 2 * ((sizes[i]+1)/2));
+        assert(drawn_count == expected/2 && building_triangles == drawn_count);
+    }
+}
+
 int main(void)
 {
     pack = &packs[0];
     check_mesh_edges();
+    check_mesh_batches();
     check_order(1);
     check_order(67);
     check_order(65535);
