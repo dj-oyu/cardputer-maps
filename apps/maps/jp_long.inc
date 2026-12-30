@@ -3,6 +3,15 @@
 enum { JP_LONG_CELLS=32, JP_LONG_NODES=300000, JP_LONG_EDGES=450000 };
 #define JP_UNSET (~0u)
 
+/* A single immutable corridor. The index reader may recycle its page on
+ * each lookup, so remember keys and copies of the descriptors, never row
+ * pointers. The graph is released on grid changes, close or replacement.
+ * The search heap, parents and costs are allocated only during A*. */
+typedef struct {
+    u32 key;
+    u8 desc[16];
+} jp_source_t;
+
 typedef struct {
     int x,y;
     u8 *raw;
@@ -12,17 +21,40 @@ typedef struct {
 
 typedef struct {
     i16 x,y;
-    u32 first,cost,estimate,parent,slot,heap;
+    u32 first;
 } jp_node_t;
+
+typedef struct {
+    u32 cost,estimate,parent,slot,heap;
+} jp_visit_t;
 
 typedef struct {
     jp_node_t *v;
     u32 *arcs;
-    unsigned count,used;
+    unsigned count;
     u64 deadline;
-} jp_search_t;
+} jp_graph_t;
 
-static void jp_breathe(jp_search_t *s,unsigned i)
+typedef struct {
+    jp_visit_t *visit;
+    unsigned used;
+} jp_queue_t;
+
+static jp_graph_t jp_cached;
+static jp_source_t jp_sources[JP_LONG_CELLS];
+static int jp_source_count;
+static unsigned jp_origin;
+
+static void jp_long_reset(void)
+{
+    cz_free(jp_cached.arcs);
+    cz_free(jp_cached.v);
+    jp_cached=(jp_graph_t){0};
+    jp_source_count=0;
+    jp_origin=0;
+}
+
+static void jp_breathe(jp_graph_t *s,unsigned i)
 {
     if (!(i&1023) && cz_time_us()>=s->deadline) {
         cz_yield();
@@ -32,7 +64,7 @@ static void jp_breathe(jp_search_t *s,unsigned i)
 
 /* A segment against cell boxes inflated by margin. Check separation on
  * the two grid axes and on the segment normal. */
-static int jp_strip(jp_part_t *parts,cz_map_point_t a,cz_map_point_t b,int margin)
+static int jp_strip(jp_source_t *sources,cz_map_point_t a,cz_map_point_t b,int margin)
 {
     double lat=((walk_key>>16)+.5)/40;
     double w=111320*cos(lat*(3.141592653589793/180))/40, h=110940.0/40;
@@ -43,30 +75,42 @@ static int jp_strip(jp_part_t *parts,cz_map_point_t a,cz_map_point_t b,int margi
     int bottom=(int)ceil((CZ_MIN(a.north,b.north)-margin)/h-.5);
     int top=(int)floor((CZ_MAX(a.north,b.north)+margin)/h+.5);
     int count=0;
-    unsigned nv=0,ne=0;
     for (int y=bottom;y<=top;y++) for (int x=left;x<=right;x++) {
         if (fabs((x*w-a.east)*dy-(y*h-a.north)*dx)>pad) continue;
-        const u8 *r=walk_row(walk_key+y*65536+x);
+        unsigned key=walk_key+y*65536+x;
+        const u8 *r=walk_row(key);
         if (!r || !r32(r+28)) continue;
         if (count==JP_LONG_CELLS) return -CZ_ENOSPC;
-        jp_part_t *p=&parts[count++];
-        p->x=x;
-        p->y=y;
-        if (!x && !y && walk_data) {
+        sources[count].key=key;
+        memcpy(sources[count].desc,r+20,16);
+        count++;
+    }
+    return count;
+}
+
+static int jp_load_strip(jp_part_t *parts,const jp_source_t *sources,int count)
+{
+    unsigned nv=0,ne=0;
+    for (int i=0;i<count;i++) {
+        jp_part_t *p=&parts[i];
+        unsigned key=sources[i].key;
+        p->x=(int)(key&65535)-(int)(walk_key&65535);
+        p->y=(int)(key>>16)-(int)(walk_key>>16);
+        if (key==walk_key && walk_data) {
             p->raw=walk_data;
             p->cell=walk_cell;
-        } else p->raw=walk_read_graph(r+20,&p->cell);
+        } else p->raw=walk_read_graph(sources[i].desc,&p->cell);
         if (!p->raw) return -CZ_EIO;
         nv+=p->cell.nvertices;
         ne+=p->cell.nedges;
         if (nv>JP_LONG_NODES || ne>JP_LONG_EDGES) return -CZ_ENOSPC;
     }
-    return count;
+    return 0;
 }
 
 /* Join two sorted sparse border tables without a global coordinate hash.
  * Crossing vertices can be present in up to nine cells. */
-static bool jp_link(jp_search_t *s,jp_part_t *p,const jp_part_t *prev)
+static bool jp_link(jp_graph_t *s,jp_part_t *p,const jp_part_t *prev)
 {
     const u8 *a=p->cell.edges+4*p->cell.nedges;
     const u8 *b=prev->cell.edges+4*prev->cell.nedges;
@@ -85,7 +129,7 @@ static bool jp_link(jp_search_t *s,jp_part_t *p,const jp_part_t *prev)
     return true;
 }
 
-static int jp_build(jp_search_t *s,jp_part_t *parts,int count)
+static int jp_build(jp_graph_t *s,jp_part_t *parts,int count)
 {
     unsigned nv=0, ne=0;
     for (int i=0;i<count;i++) {
@@ -126,7 +170,6 @@ static int jp_build(jp_search_t *s,jp_part_t *parts,int count)
                 jp_node_t *q=&s->v[s->count++];
                 q->x=x;
                 q->y=y;
-                q->cost=JP_UNSET;
             }
         }
         for (unsigned j=0;j<g->nedges;j++) {
@@ -168,27 +211,27 @@ static unsigned jp_gap(const jp_node_t *v,cz_map_point_t point)
     return 4*jp_cm(x,y,false);
 }
 
-static void jp_insert(jp_search_t *s,unsigned id,unsigned parent,unsigned cost,cz_map_point_t to)
+static void jp_insert(jp_queue_t *s,unsigned id,unsigned parent,unsigned cost,const jp_node_t *p,cz_map_point_t to)
 {
-    jp_node_t *n=s->v+id;
+    jp_visit_t *n=s->visit+id;
     n->parent=parent;
     n->cost=cost;
-    n->estimate=cost+jp_cm(n->x-to.east,n->y-to.north,false);
+    n->estimate=cost+jp_cm(p->x-to.east,p->y-to.north,false);
     unsigned pos=n->slot ? n->slot-1 : s->used++;
     while (pos) {
-        unsigned prev=(pos-1)/2, w=s->v[prev].heap;
-        if (s->v[w].estimate<=n->estimate) break;
-        s->v[pos].heap=w;
-        s->v[w].slot=pos+1;
+        unsigned prev=(pos-1)/2, w=s->visit[prev].heap;
+        if (s->visit[w].estimate<=n->estimate) break;
+        s->visit[pos].heap=w;
+        s->visit[w].slot=pos+1;
         pos=prev;
     }
-    s->v[pos].heap=id;
+    s->visit[pos].heap=id;
     n->slot=pos+1;
 }
 
-static unsigned jp_pop(jp_search_t *s)
+static unsigned jp_pop(jp_queue_t *s)
 {
-    jp_node_t *v=s->v;
+    jp_visit_t *v=s->visit;
     unsigned id=v[0].heap, last=v[--s->used].heap;
     v[id].slot=0;
     if (s->used) {
@@ -208,51 +251,79 @@ static unsigned jp_pop(jp_search_t *s)
     return id;
 }
 
-static int jp_astar(jp_search_t *s,cz_map_point_t from,cz_map_point_t to,
+static int jp_astar(jp_graph_t *s,jp_queue_t *q,cz_map_point_t from,cz_map_point_t to,
                     cz_map_point_t *path,int cap,int *metres)
 {
     bool target=false;
     for (unsigned i=0;i<s->count;i++) {
         jp_breathe(s,i);
+        q->visit[i].cost=JP_UNSET;
+        q->visit[i].slot=0;
         if (s->v[i].first==s->v[i+1].first) continue;
         unsigned gap=jp_gap(&s->v[i],from);
-        if (gap!=JP_UNSET) jp_insert(s,i,JP_UNSET,gap,to);
+        if (gap!=JP_UNSET) jp_insert(q,i,JP_UNSET,gap,&s->v[i],to);
         if (!target && jp_gap(&s->v[i],to)!=JP_UNSET) target=true;
     }
-    if (!target || !s->used) return -CZ_ENOENT;
+    if (!target || !q->used) return -CZ_ENOENT;
     unsigned best=JP_UNSET,score=JP_UNSET,visits=0;
-    while (s->used) {
-        unsigned id=jp_pop(s);
+    while (q->used) {
+        unsigned id=jp_pop(q);
         jp_node_t *v=s->v+id;
-        if (v->estimate>=score) break;
+        jp_visit_t *state=q->visit+id;
+        if (state->estimate>=score) break;
         unsigned gap=jp_gap(v,to);
-        if (gap!=JP_UNSET && v->cost+gap<score) {
+        if (gap!=JP_UNSET && state->cost+gap<score) {
             best=id;
-            score=v->cost+gap;
+            score=state->cost+gap;
         }
         for (unsigned k=v->first;k<s->v[id+1].first;k++) {
             jp_breathe(s,++visits);
             unsigned dest=s->arcs[k];
             jp_node_t *w=s->v+dest;
-            if (w->cost<=v->cost) continue;
-            unsigned d=v->cost+jp_cm(w->x-v->x,w->y-v->y,true);
+            if (q->visit[dest].cost<=state->cost) continue;
+            unsigned d=state->cost+jp_cm(w->x-v->x,w->y-v->y,true);
             /* Bound distances to 1000 km even on malformed graphs. */
-            if (d<w->cost && d<100000000) jp_insert(s,dest,id,d,to);
+            if (d<q->visit[dest].cost && d<100000000) jp_insert(q,dest,id,d,w,to);
         }
     }
     if (best==JP_UNSET) return -CZ_EHOSTUNREACH;
     int n=1;
     unsigned start=best;
-    while (s->v[start].parent!=JP_UNSET) {
+    while (q->visit[start].parent!=JP_UNSET) {
         if (++n>cap) return -CZ_ENOSPC;
-        start=s->v[start].parent;
+        start=q->visit[start].parent;
     }
-    *metres=(int)((s->v[best].cost-s->v[start].cost+50)/100);
+    *metres=(int)((q->visit[best].cost-q->visit[start].cost+50)/100);
     for (int i=n;i;i--) {
         path[i-1]=(cz_map_point_t){s->v[best].x,s->v[best].y};
-        best=s->v[best].parent;
+        best=q->visit[best].parent;
     }
     return n;
+}
+
+static int jp_prepare(const jp_source_t *sources,int count)
+{
+    if (count<=0) return count<0 ? count : -CZ_ENOENT;
+    if (jp_origin==walk_key && count==jp_source_count &&
+        !memcmp(sources,jp_sources,count*sizeof *sources)) return 0;
+
+    jp_long_reset();
+    jp_part_t *parts=cz_calloc(count,sizeof *parts);
+    if (!parts) return -CZ_ENOMEM;
+    int rc=jp_load_strip(parts,sources,count);
+    if (!rc) rc=jp_build(&jp_cached,parts,count);
+    for (int i=0;i<count;i++) {
+        if (parts[i].raw!=walk_data) cz_free(parts[i].raw);
+        cz_free(parts[i].ids);
+    }
+    cz_free(parts);
+    if (rc) jp_long_reset();
+    else {
+        memcpy(jp_sources,sources,count*sizeof *sources);
+        jp_source_count=count;
+        jp_origin=walk_key;
+    }
+    return rc;
 }
 
 int cz_jp_long(int lat_e7,int lon_e7,cz_map_point_t from,cz_map_point_t to,
@@ -264,24 +335,18 @@ int cz_jp_long(int lat_e7,int lon_e7,cz_map_point_t from,cz_map_point_t to,
         to.east < -20000 || to.east>20000 || to.north < -20000 || to.north>20000)
         return -CZ_ENOSPC;
     if (!walk_select(lat_e7,lon_e7) || !walk_split) return -CZ_ENODEV;
-    jp_part_t *parts=cz_malloc(JP_LONG_CELLS*sizeof *parts);
-    if (!parts) return -CZ_ENOMEM;
+    jp_source_t sources[JP_LONG_CELLS];
     int rc=-CZ_ENOENT;
     for (int pass=0;pass<2;pass++) {
-        memset(parts,0,JP_LONG_CELLS*sizeof *parts);
-        jp_search_t s={0};
-        int n=jp_strip(parts,from,to,pass?2100:750);
-        rc=n<0 ? n : jp_build(&s,parts,n);
-        for (int i=0;i<JP_LONG_CELLS;i++) {
-            if (parts[i].raw!=walk_data) cz_free(parts[i].raw);
-            cz_free(parts[i].ids);
-        }
-        if (!rc) rc=jp_astar(&s,from,to,path,cap,metres);
-        cz_free(s.arcs);
-        cz_free(s.v);
+        int n=jp_strip(sources,from,to,pass?2100:750);
+        rc=jp_prepare(sources,n);
+        if (rc) break;
+        jp_queue_t q={.visit=cz_malloc(jp_cached.count*sizeof *q.visit)};
+        if (!q.visit) { jp_long_reset(); return -CZ_ENOMEM; }
+        rc=jp_astar(&jp_cached,&q,from,to,path,cap,metres);
+        cz_free(q.visit);
         if (rc!=-CZ_EHOSTUNREACH) break;
     }
-    cz_free(parts);
     return rc;
 }
 #undef JP_UNSET

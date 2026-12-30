@@ -1,6 +1,6 @@
 /* Optional real-extract test, no generated data is checked in.
  * cc -std=gnu11 -Iinclude -Iapps/maps tests/host/maps/jp_long_verify.c -lm -lz -o build/long
- * build/long build/region59/full   # combined Kanto + Hokkaido JWA2 directory */
+ * build/long build/region60/full   # combined Kanto + Hokkaido JWA2 directory */
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -12,8 +12,8 @@
 #include <cz/vfs.h>
 
 static const char *root;
-static unsigned opened;
-struct cz_file { FILE *f; };
+static unsigned opened, decoded, index_bytes, shard_bytes;
+struct cz_file { FILE *f; bool index; };
 void *cz_malloc(size_t n) { return malloc(n); }
 void *cz_calloc(size_t n,size_t width) { return calloc(n,width); }
 void cz_free(void *p) { free(p); }
@@ -28,6 +28,7 @@ int cz_open(const char *path,int flags,cz_file_t **out)
     snprintf(name,sizeof name,"%s/%s",root,strrchr(path,'/')+1);
     f.f=fopen(name,"rb");
     if (!f.f) return -CZ_ENOENT;
+    f.index=strstr(path,".idx")!=NULL;
     opened++;
     *out=&f;
     return 0;
@@ -41,7 +42,13 @@ i64 cz_fsize(cz_file_t *f)
     fseek(f->f,pos,SEEK_SET);
     return end;
 }
-ssize_t cz_read(cz_file_t *f,void *buf,size_t n) { return fread(buf,1,n,f->f); }
+ssize_t cz_read(cz_file_t *f,void *buf,size_t n)
+{
+    size_t got=fread(buf,1,n,f->f);
+    if (f->index) index_bytes+=got;
+    else shard_bytes+=got;
+    return got;
+}
 i64 cz_seek(cz_file_t *f,i64 pos,int whence)
 {
     return whence==CZ_SEEK_SET && !fseek(f->f,pos,SEEK_SET) ? pos : -1;
@@ -57,6 +64,7 @@ typedef struct {
 } zip_io_t;
 static bool zip_decode(zip_io_t *z)
 {
+    decoded++;
     z_stream stream={.next_in=(u8 *)z->src,.avail_in=z->left,.next_out=z->data,.avail_out=z->limit};
     if (inflateInit2(&stream,-15)!=Z_OK) return false;
     bool ok=inflate(&stream,Z_FINISH)==Z_STREAM_END && !stream.avail_in && !stream.avail_out &&
@@ -77,7 +85,8 @@ static void verify(int lat,int lon,cz_map_point_t from,cz_map_point_t to)
 {
     cz_map_point_t path[4096], again[4096];
     int m=-1,other;
-    opened=0;
+    cz_jp_close();
+    opened=index_bytes=shard_bytes=0;
     int n=cz_jp_long(lat,lon,from,to,path,4096,&m);
     printf("(%d,%d) -> (%d,%d) files %u points %d path %dm",from.east,from.north,
            to.east,to.north,opened,n,m);
@@ -88,10 +97,26 @@ static void verify(int lat,int lon,cz_map_point_t from,cz_map_point_t to)
     double d=0;
     for (int i=1;i<n;i++) d+=dist(path[i-1],path[i]);
     assert(fabs(d-m)<.51+.01*n);
+    printf("index bytes %u, shard bytes %u, path CRC %08x\n",index_bytes,shard_bytes,
+           crc((const u8 *)path,n*sizeof *path));
+    if (walk_paged && walk_rows>1024) assert(index_bytes<walk_rows*36);
+    unsigned cold=decoded, cold_bytes=shard_bytes;
     assert(cz_jp_long(lat,lon,from,to,again,n,&other)==n);
     assert(!memcmp(path,again,n*sizeof *path) && other==m);
     assert(cz_jp_long(lat,lon,from,to,again,n-1,&other)==-CZ_ENOSPC && !other);
     assert(cz_jp_long(lat,lon,to,from,again,4096,&other)>0 && other==m);
+    assert(decoded==cold && cold_bytes==shard_bytes);
+    /* Move the start within the same set of cells. Reusing topology must
+     * not return the previous route or stale heap state. */
+    from.east+=5;
+    int changed=cz_jp_long(lat,lon,from,to,again,4096,&other);
+    assert(changed>0 && decoded==cold);
+    printf("cached cells %d vertices %u arcs %u, moved start %d m, warm decodes %u\n",
+           jp_source_count,jp_cached.count,jp_cached.v[jp_cached.count].first,
+           other,decoded-cold);
+    jp_long_reset();
+    assert(cz_jp_long(lat,lon,from,to,path,4096,&m)==changed);
+    assert(m==other && !memcmp(path,again,changed*sizeof *path) && decoded>cold);
 }
 
 int main(int argc,char **argv)
@@ -104,4 +129,5 @@ int main(int argc,char **argv)
     verify(356812000,1397671000,tokyo,(cz_map_point_t){-5734,96});
     verify(430687000,1413508000,sapporo,(cz_map_point_t){8947,-2630});
     cz_jp_close();
+    assert(!jp_source_count && !jp_cached.arcs && !jp_cached.v);
 }

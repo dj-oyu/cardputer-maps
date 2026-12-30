@@ -12,7 +12,10 @@
 enum { X=5590,Y=1427,LAT=Y*250000+125000,LON=X*250000+125000 };
 static u8 directory[104], shard[512];
 static unsigned nbytes, pois, graphs;
-static bool legacy;
+static bool legacy, paged;
+enum { PAGE_ROWS=128, PAGE_COUNT=9, ROWS=(PAGE_COUNT-1)*PAGE_ROWS+1, BODY=512 };
+static u8 paged_index[BODY+ROWS*36];
+static unsigned idx_read;
 struct cz_file { const u8 *bytes; unsigned size, offset; };
 void *cz_malloc(size_t n) { return malloc(n); }
 void *cz_calloc(size_t n,size_t width) { return calloc(n,width); }
@@ -23,7 +26,11 @@ int cz_open(const char *path,int flags,cz_file_t **out)
 {
     static struct cz_file f;
     assert(flags==CZ_O_RDONLY);
-    if (!strcmp(path,legacy?"/sd/maps/japan/walk.idx":"/sd/maps/japan/walk2.idx"))
+    if (paged && !strcmp(path,"/sd/maps/japan/walk3.idx"))
+        f=(struct cz_file){paged_index,sizeof paged_index,0};
+    else if (paged && !strcmp(path,"/sd/maps/japan/u000.bin"))
+        f=(struct cz_file){shard,nbytes,0};
+    else if (!strcmp(path,legacy?"/sd/maps/japan/walk.idx":"/sd/maps/japan/walk2.idx"))
         f=(struct cz_file){directory,legacy?36:104,0};
     else if (!strcmp(path,legacy?"/sd/maps/japan/w000.bin":"/sd/maps/japan/v000.bin"))
         f=(struct cz_file){shard,nbytes,0};
@@ -36,6 +43,7 @@ i64 cz_fsize(cz_file_t *f) { return f->size; }
 ssize_t cz_read(cz_file_t *f,void *buf,size_t n)
 {
     assert(n<=f->size-f->offset);
+    if (f->bytes==paged_index) idx_read+=n;
     memcpy(buf,f->bytes+f->offset,n);
     f->offset+=n;
     return n;
@@ -165,6 +173,64 @@ static void check_chains(void)
     assert(!walk_expand(buf,sizeof buf,&size));
 }
 
+static void check_paged(void)
+{
+    /* Deliberately put the two populated cells across a page boundary. */
+    const u32 key=(Y<<16)+X;
+    paged=true;
+    memcpy(shard,"JWS3",4);
+    memcpy(paged_index,"JWA3",4);
+    put(paged_index+4,ROWS);
+    put(paged_index+8,36);
+    put(paged_index+16,32);
+    put(paged_index+20,PAGE_ROWS);
+    put(paged_index+24,771);
+    u8 *rows=paged_index+BODY;
+    for (unsigned i=0;i<ROWS;i++) put(rows+36*i,key+1-PAGE_ROWS+i);
+    memcpy(rows+36*(PAGE_ROWS-1),directory+32,72);
+    for (unsigned i=0;i<PAGE_COUNT;i++) {
+        u8 *first=rows+i*PAGE_ROWS*36;
+        u8 *entry=paged_index+32+8*i;
+        put(entry,r32(first));
+        put(entry+4,crc(first,36*(i+1==PAGE_COUNT?1:PAGE_ROWS)));
+    }
+    put(paged_index+12,crc(paged_index+32,PAGE_COUNT*8));
+    assert(walk_directory() && walk_paged);
+    assert(idx_read==32+8*PAGE_COUNT);
+    assert(!walk_row(key-PAGE_ROWS));
+    assert(walk_row(key) && walk_row(key-1));
+    assert(idx_read==32+8*PAGE_COUNT+36*PAGE_ROWS);
+    const cz_jp_cell_t *places=cz_jp_first(LAT,LON);
+    assert(places && places->nplaces==1 && places->places[6]=='A');
+    /* Evict every initial page before consuming a deferred POI descriptor. */
+    for (unsigned i=2;i<PAGE_COUNT;i++) assert(walk_row(r32(paged_index+32+8*i)));
+    assert(!walk_row(key+2+(PAGE_COUNT-2)*PAGE_ROWS));
+    assert(cz_jp_more(places,(cz_map_point_t){980,0},500*500));
+    assert(places->nplaces==2 && places->places[13]=='B');
+    const cz_jp_cell_t *both=cz_jp_extended(LAT,LON);
+    assert(both && both->nvertices==4);
+    cz_jp_close();
+    /* Reject a bad directory even with an older index present. Page faults
+     * are local and a retry must re-read the failed page. */
+    paged_index[12]^=1;
+    assert(!walk_directory());
+    paged_index[12]^=1;
+    assert(walk_directory());
+    rows[10]^=1;
+    assert(!walk_row(key));
+    assert(walk_row(key+1));
+    rows[10]^=1;
+    assert(walk_row(key));
+    cz_jp_close();
+    /* Correct checksums alone cannot legitimize duplicate keys. */
+    put(rows+36,r32(rows));
+    put(paged_index+36,crc(rows,36*PAGE_ROWS));
+    put(paged_index+12,crc(paged_index+32,PAGE_COUNT*8));
+    assert(walk_directory() && !walk_row(key));
+    cz_jp_close();
+    paged=false;
+}
+
 int main(void)
 {
     setup();
@@ -207,6 +273,7 @@ int main(void)
     shard[31]^=1;
     assert(cz_jp_load(LAT,LON));
     cz_jp_close();
+    check_paged();
     legacy=true;
     memset(directory,0,sizeof directory);
     memset(shard,0,sizeof shard);
@@ -226,5 +293,5 @@ int main(void)
     assert(graph && graph->nvertices==2 && graph==cz_jp_nearby(LAT,LON));
     assert(graph==cz_jp_extended(LAT,LON));
     cz_jp_close();
-    puts("JWA2 split streams, cross-cell route, cache, bad CRC, dataset mismatch and JWA1 passed");
+    puts("JWA3 paging, eviction, JWA2 split streams, cross-cell route, cache, bad CRC, dataset mismatch and JWA1 passed");
 }

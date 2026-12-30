@@ -301,3 +301,48 @@ rounded down. Results are limited to the searched corridor. The limits are
 within 20 km per axis of the active cell centre. The planner can miss longer
 detours. Station corridors and eligible elevator ways are included only when
 explicitly mapped. There is no floor selection or live gate information.
+
+### JWA3 on SD
+
+Use the merged national JWA2 directory as input. Keep it on the PC for
+reproducibility. This operation never downloads another OSM extract.
+
+```sh
+python3 -B tools/maps/walk_layout.py --out build/japan-sd build/japan-walk
+CZ_MAPS_WALK_DIR=build/japan-sd make test
+```
+
+With Maps closed, copy uNNN.bin, walk3-license.txt and walk3-sources.json
+from the output into /sd/maps/japan/. Copy walk3.idx last. Install as a set.
+The reader tries JWA3 first, then JWA2 and JWA1 if newer indexes are absent.
+The existing geometry ZIPs and bookmarks stay in place.
+
+JWA3 keeps the 32-byte little-endian header and sorted 36-byte cell records.
+Header word 3 now checks the sparse directory, word 5 is 128 rows per page,
+and words 6 and 7 bind the directory to JWS3 data files. Directory entries
+contain the first u32 cell key and the CRC32 of each page. Zero padding
+aligns the first page to 512 bytes. A page holds nine sectors, except the
+last which has only the remaining records. On the 60812-cell dataset the
+header and 476 entries take 3840 B plus 256 B padding. Six rotating slots
+plus the directory allocate 31456 B. A page is checked before use. Pending
+POI and graph requests copy their descriptors so eviction cannot alias them.
+
+Each file holds at most 4 MiB including its 16-byte JWS3 header. Within each
+2 by 2 group, POI blocks come first, then graph blocks. Groups follow Morton
+order. A group stays together whenever it fits. The packer verifies every
+source stream, then checks the index and compares the compressed bytes of
+the entire output. All 102819 streams are identical to the national input.
+SD files total 327113940 bytes including provenance, before FAT allocation.
+
+The long-distance cache retains one joined graph, keyed by grid origin,
+ordered cell keys and graph descriptors. It drops on grid change, close
+or replacement. The upper bound is 6000008 B of graph arrays plus 640 B
+of descriptors. A* allocates 20 B per vertex for each query, then releases
+the workspace. Costs, endpoint snaps and route points are recomputed.
+
+Host measurements count bytes requested by the reader, not physical sectors.
+Tokyo west, Sapporo east and Shinjuku used 13056 B of cold index reads
+each, Shin-Sapporo 17664 B, compared with 2189264 B each in JWA2.
+The coordinate sequence CRC32 values matched the uncached baseline on all
+four routes. Repeat and shifted-start queries decoded zero additional graph
+streams when the corridor was unchanged.

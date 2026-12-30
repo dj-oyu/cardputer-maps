@@ -1,6 +1,5 @@
-/* JWA2 keeps searchable names separate from the pedestrian network.
- * Neither layer is opened during normal rendering. JWA1 packs still work
- * when the optional new directory is absent. */
+/* JWA3 keeps only a sparse page directory and recent pages in memory.
+ * JWA2 and JWA1 remain readable when no newer directory is installed. */
 #include "jp_nav.h"
 #include <stdio.h>
 
@@ -13,9 +12,14 @@ static bool walk_split, walk_partial;
 static u8 *walk_joined;
 static cz_jp_cell_t walk_wide;
 static unsigned walk_mask;
+static bool walk_paged;
+enum { WALK_PAGE_ROWS=128, WALK_PAGE_BYTES=WALK_PAGE_ROWS*36, WALK_CACHE=6 };
+static unsigned walk_page_ids[WALK_CACHE], walk_next, walk_pages;
+static void jp_long_reset(void);
 
 static void drop_walk_cell(void)
 {
+    jp_long_reset();
     cz_jp_walk_reset();
     cz_free(walk_data);
     cz_free(walk_names);
@@ -38,28 +42,49 @@ void cz_jp_close(void)
 
 bool cz_jp_partial(void) { return walk_partial; }
 
+static bool walk_ordered(const u8 *rows,unsigned stride,unsigned count)
+{
+    for (unsigned i=1;i<count;i++) {
+        if (r32(rows+stride*(i-1))>=r32(rows+stride*i)) return false;
+        if (!(i&8191)) cz_yield();
+    }
+    return true;
+}
+
+static unsigned walk_body(void)
+{
+    return (32+8*walk_pages+511)&~511u;
+}
+
 static bool walk_directory(void)
 {
     if (walk_index) return true;
     cz_file_t *f;
-    walk_split=cz_open("/sd/maps/japan/walk2.idx",CZ_O_RDONLY,&f)==0;
+    walk_paged=cz_open("/sd/maps/japan/walk3.idx",CZ_O_RDONLY,&f)==0;
+    walk_split=walk_paged || cz_open("/sd/maps/japan/walk2.idx",CZ_O_RDONLY,&f)==0;
     if (!walk_split && cz_open("/sd/maps/japan/walk.idx",CZ_O_RDONLY,&f)<0) return false;
     u8 h[32];
     unsigned len=walk_split ? 32 : 16;
     walk_stride=walk_split ? 36 : 20;
-    bool valid=cz_read(f,h,len)==len && !memcmp(h,walk_split ? "JWA2" : "JWA1",4)
-               && r32(h+8)==walk_stride && (!walk_split || (r32(h+16)==32 && !r32(h+20)));
+    const char *magic=walk_paged ? "JWA3" : walk_split ? "JWA2" : "JWA1";
+    bool valid=cz_read(f,h,len)==len && !memcmp(h,magic,4) && r32(h+8)==walk_stride &&
+               (!walk_split || (r32(h+16)==32 && r32(h+20)==(walk_paged ? WALK_PAGE_ROWS : 0)));
     unsigned n=valid ? r32(h+4) : 0;
-    unsigned bytes=n<=100000 ? n*walk_stride : 0;
-    u8 *rows=bytes && cz_fsize(f)==len+bytes ? cz_malloc(bytes) : NULL;
+    if (!n || n>100000) { cz_close(f); return false; }
+    walk_pages=(n+WALK_PAGE_ROWS-1)/WALK_PAGE_ROWS;
+    unsigned bytes=walk_paged ? 8*walk_pages : n*walk_stride;
+    unsigned cache=walk_paged ? WALK_CACHE*WALK_PAGE_BYTES : 0;
+    unsigned expected=walk_paged ? walk_body()+n*walk_stride : len+bytes;
+    u8 *rows=cz_fsize(f)==expected ? cz_malloc(bytes+cache) : NULL;
     valid=rows && cz_read(f,rows,bytes)==bytes && crc(rows,bytes)==r32(h+12);
     cz_close(f);
-    for (unsigned i=1;valid && i<n;i++) {
-        valid=r32(rows+walk_stride*(i-1))<r32(rows+walk_stride*i);
-        if (!(i&8191)) cz_yield();
+    if (!valid || !walk_ordered(rows,walk_paged ? 8 : walk_stride,walk_paged ? walk_pages : n)) {
+        cz_free(rows);
+        return false;
     }
-    if (!valid) { cz_free(rows); return false; }
     if (walk_split) memcpy(walk_id,h+24,8);
+    memset(walk_page_ids,0,sizeof walk_page_ids);
+    walk_next=0;
     walk_index=rows;
     walk_rows=n;
     return true;
@@ -77,16 +102,56 @@ static bool walk_select(int lat,int lon)
     return true;
 }
 
+/* Page IDs use one-based numbering so zero can mark a vacant slot.
+ * Six slots hold a 3x3 neighborhood even across three page boundaries. */
+static const u8 *walk_page(unsigned page,unsigned count)
+{
+    u8 *cache=walk_index+8*walk_pages;
+    for (unsigned i=0;i<WALK_CACHE;i++)
+        if (walk_page_ids[i]==page+1) return cache+i*WALK_PAGE_BYTES;
+    cz_file_t *f;
+    if (cz_open("/sd/maps/japan/walk3.idx",CZ_O_RDONLY,&f)<0) return NULL;
+    unsigned offset=walk_body()+page*WALK_PAGE_BYTES, bytes=count*36;
+    u8 *rows=cache+walk_next*WALK_PAGE_BYTES;
+    walk_page_ids[walk_next]=0;
+    bool ok=cz_seek(f,offset,CZ_SEEK_SET)==offset && cz_read(f,rows,bytes)==bytes;
+    cz_close(f);
+    const u8 *entry=walk_index+8*page;
+    if (!ok || crc(rows,bytes)!=r32(entry+4) || r32(rows)!=r32(entry) ||
+        (page+1<walk_pages && r32(rows+bytes-36)>=r32(entry+8)) ||
+        !walk_ordered(rows,36,count)) return NULL;
+    walk_page_ids[walk_next]=page+1;
+    walk_next=(walk_next+1)%WALK_CACHE;
+    return rows;
+}
+
+/* A returned row is borrowed until the next lookup. Copy descriptors
+ * before queuing any work or looking up other cells. */
 static const u8 *walk_row(unsigned key)
 {
-    unsigned lo=0,hi=walk_rows;
+    const u8 *rows=walk_index;
+    unsigned n=walk_rows;
+    if (walk_paged) {
+        unsigned lo=0,hi=walk_pages;
+        while (lo<hi) {
+            unsigned mid=lo+(hi-lo)/2;
+            if (r32(walk_index+8*mid)<=key) lo=mid+1;
+            else hi=mid;
+        }
+        if (!lo) return NULL;
+        unsigned page=lo-1;
+        n=CZ_MIN((unsigned)WALK_PAGE_ROWS,walk_rows-page*WALK_PAGE_ROWS);
+        rows=walk_page(page,n);
+        if (!rows) return NULL;
+    }
+    unsigned lo=0,hi=n;
     while (lo<hi) {
         unsigned mid=lo+(hi-lo)/2;
-        if (r32(walk_index+walk_stride*mid)<key) lo=mid+1;
+        if (r32(rows+walk_stride*mid)<key) lo=mid+1;
         else hi=mid;
     }
-    const u8 *r=walk_index+walk_stride*lo;
-    return lo<walk_rows && r32(r)==key ? r : NULL;
+    const u8 *r=rows+walk_stride*lo;
+    return lo<n && r32(r)==key ? r : NULL;
 }
 
 static u8 *walk_unpack(const u8 *desc)
@@ -94,15 +159,15 @@ static u8 *walk_unpack(const u8 *desc)
 #if __has_include("../../net/tls/inflate.h") || defined(CZ_JP_READER_TEST)
     unsigned pos=r32(desc), field=r32(desc+4), bytes=field&0x3fffff, shard=field>>22;
     unsigned size=r32(desc+8);
-    if (!bytes || size<8 || size>WALK_LIMIT || shard>=1000 || (u64)pos+bytes>512u*1024*1024)
+    if (!bytes || size<8 || size>WALK_LIMIT || shard>=1000 || (u64)pos+bytes>(walk_paged?4u:512u)*1024*1024)
         return NULL;
     char filename[48];
-    snprintf(filename,sizeof filename,"/sd/maps/japan/%c%03u.bin",walk_split?'v':'w',shard);
+    snprintf(filename,sizeof filename,"/sd/maps/japan/%c%03u.bin",walk_paged?'u':walk_split?'v':'w',shard);
     cz_file_t *f;
     if (cz_open(filename,CZ_O_RDONLY,&f)<0) return NULL;
     u8 h[16];
     bool ok=cz_fsize(f)>=(i64)pos+bytes &&
-            (!walk_split || (pos>=16 && cz_read(f,h,16)==16 && !memcmp(h,"JWS2",4) &&
+            (!walk_split || (pos>=16 && cz_read(f,h,16)==16 && !memcmp(h,walk_paged?"JWS3":"JWS2",4) &&
                              r32(h+4)==shard && !memcmp(h+8,walk_id,8)));
     u8 *src=ok ? cz_malloc(bytes) : NULL;
     ok=src && cz_seek(f,pos,CZ_SEEK_SET)==pos && cz_read(f,src,bytes)==bytes;
@@ -279,9 +344,9 @@ static bool walk_append_names(u8 *out,const u8 *p,unsigned size,int i)
     return used==size;
 }
 
-/* Descriptors point into the directory until close. Reserve once so the
- * caller's best matches remain valid while adding the nearest cell. */
-static const u8 *pending_names[9];
+/* Keep descriptors independent of page eviction. A zero size marks a
+ * missing or consumed stream. The POI buffer never moves while adding cells. */
+static u8 pending_names[9][16];
 
 bool cz_jp_more(const cz_jp_cell_t *cell,cz_map_point_t from,u32 radius2)
 {
@@ -290,7 +355,7 @@ bool cz_jp_more(const cz_jp_cell_t *cell,cz_map_point_t from,u32 radius2)
         int nearest=-1;
         double best=radius2;
         for (int i=0;i<9;i++) {
-            if (!pending_names[i]) continue;
+            if (!r32(pending_names[i]+8)) continue;
             walk_frame_t f=walk_frame(i);
             /* Conservatively allow for both projections rounding to metres. */
             double half=111320*cos(((walk_key>>16)+.5)/40*(3.141592653589793/180))/80;
@@ -300,9 +365,9 @@ bool cz_jp_more(const cz_jp_cell_t *cell,cz_map_point_t from,u32 radius2)
         }
         if (nearest<0) return false;
         const u8 *desc=pending_names[nearest];
-        pending_names[nearest]=NULL;
         unsigned size=r32(desc+8);
         u8 *p=walk_unpack(desc);
+        memset(pending_names[nearest],0,16);
         bool ok=p && walk_append_names(walk_names+walk_pois.place_bytes,p,size,nearest);
         if (ok) {
             walk_pois.nplaces+=r32(p+4);
@@ -328,7 +393,7 @@ const cz_jp_cell_t *cz_jp_first(int lat_e7,int lon_e7)
         if (!size && !r32(r+4) && !r32(r+8) && !r32(r+16)) continue;
         if (size<=8 || size-8>WALK_LIMIT-capacity) { walk_partial=true; continue; }
         capacity+=size-8;
-        pending_names[i]=r+4;
+        memcpy(pending_names[i],r+4,16);
     }
     if (!capacity || !(walk_names=cz_malloc(capacity))) return NULL;
     walk_pois.places=walk_names;
@@ -438,13 +503,13 @@ fail:
 static const cz_jp_cell_t *walk_join(unsigned requested)
 {
     unsigned mask=0;
-    const u8 *descs[9]={0};
+    u8 descs[9][16];
     for (int i=1;i<9;i++) {
         if (!(requested & (1u<<i))) continue;
         const u8 *r=walk_row(walk_neighbor(i));
         if (!r || !r32(r+28)) continue;
         mask|=1u<<i;
-        descs[i]=r+20;
+        memcpy(descs[i],r+20,16);
     }
     if (!mask) return &walk_cell;
     /* A larger window may have trimmed its outer vertices to fit u16.
@@ -455,7 +520,7 @@ static const cz_jp_cell_t *walk_join(unsigned requested)
     unsigned loaded=0;
     for (int i=1;i<9;i++) {
         const u8 *d=descs[i];
-        if (!d || r32(d+8)>budget) continue;
+        if (!(mask & (1u<<i)) || r32(d+8)>budget) continue;
         u8 *p=walk_read_graph(d,&parts[i].graph);
         if (!p) continue;
         unsigned cost=16+4*(r32(p+4)+r32(p+8))+10*r32(p+12);

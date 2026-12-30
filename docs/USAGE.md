@@ -138,3 +138,7 @@ the detail map there. A saved bookmark within range can also be selected
 after setting the start. **Walk limit** means the bounded search or output
 limit was reached. Try a closer destination. The app supports city walks
 across cells, not intercity navigation. Check **Gaps** and station access.
+
+The [paged SD layout](modules/maps-japan.md#jwa3-on-sd) can be generated
+from an existing national walking package. The same controls and bookmarks
+work with both layouts.
