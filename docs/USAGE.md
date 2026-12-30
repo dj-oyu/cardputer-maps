@@ -3,7 +3,7 @@
 Open **Maps** or run `app maps`. Install a [city pack](modules/maps-cmp1.md)
 on a PC, then reopen Maps. The app tries installed packs first, then the
 [Tokyo preview](modules/maps.md#private-tokyo-test-image). Without local
-data it opens the fictional town. Roads start on GL. **3** shows or hides
+data it tries the national index, then shows **No Data**. Roads start on GL. **3** shows or hides
 buildings where available. Arrows pan, **I/O** zoom and **Enter** follows
 your position again. The local map fills the 320 × 158 area below the OS
 status bar. The title shows the pack and metres per pixel. The UI is in English.
@@ -82,7 +82,7 @@ status bar. The title shows the pack and metres per pixel. The UI is in English.
 * **V** selects text, NEON or experimental QPU scoring for the current session.
   NEON is the default on a Tokyo card with matching `vectors.bin`. Try `snack`
   or `coffee break`. Literal matches come first. Unrecognized queries use
-  text matching. The fictional map only supports text search.
+  text matching.
 * **W** places a pin at the map centre or clears the existing destination.
   **D** switches between walking distance (WALK) and straight-line distance
   (PIN) with a Tokyo graph. Without a pin, **D** routes to the map centre.
@@ -92,8 +92,6 @@ status bar. The title shows the pack and metres per pixel. The UI is in English.
 * **TILE** indicates that the indexed street layer is active.
 * **Space** pauses or resumes. **N** pauses and steps one simulated second.
   **T** cycles 8x, 32x and 1x. **R** restarts and clears the pin and track.
-* In the fictional town, **G** cuts or restores the virtual signal. After three simulated seconds
-  the last known position turns red. Missing fixes leave gaps in the track.
 * **H** opens help and suspends playback. **H** or **Esc** closes help. **Esc** exits the local map.
 
 The UTF-8 console accepts `mapvec neon こーひーでひとやすみ` and

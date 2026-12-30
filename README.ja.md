@@ -57,7 +57,7 @@ python3 -B tools/maps/fetch.py --japan
 [SD カードへの配置手順](docs/modules/maps.md#regional-preview)に従ってください。
 全国索引を入れたら **A** → **Japan...** で都市を選ぶか、緯度・経度を入力できます。
 
-架空の街はダウンロードなしで動きます。全国の地図形状は [Actions 変換・合成手順](docs/modules/maps-japan.md) を参照してください。
+地図未導入時は **No Data** を表示します。全国の地図形状は [Actions 変換・合成手順](docs/modules/maps-japan.md) を参照してください。
 公開成果物は1日間だけ保存し、地図データは Git に含めません。
 ソフトウェアは [MIT](LICENSE) です。地図には個別の利用条件があります。
 

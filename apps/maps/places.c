@@ -118,21 +118,6 @@ void cz_map_pin_detail(const char *name, cz_map_point_t pin, cz_map_point_t from
     cz_gfx_text(box.x0,bottom+9,buf,font,mint,ink);
 }
 
-static int town(const char *query, cz_map_point_t origin, cz_map_place_t *out)
-{
-    static const struct { int x,y; const char *name, *tags; } places[] = {
-        {-352,46,"Park","leisure"}, {116,87,"Plaza","square"}, {453,-109,"Gardens","park"},
-        {-380,-182,"Market","shop"}, {466,268,"Hilltop","view"}, {-646,320,"Oak Hill","park"},
-        {953,275,"Meadow","park"}, {91,-514,"Marina","boat"}, {-96,-61,"Cafe","food coffee"},
-        {88,-77,"Library","books"}, {311,60,"Hall","civic"}, {-325,-62,"Gate","historic"}
-    };
-    int used = 0;
-    for (unsigned i = 0; i < CZ_ARRAY_SIZE(places); ++i)
-        if (matches(places[i].name,places[i].tags,query))
-            used = insert(out,used,RESULTS,origin,places[i].x,places[i].y,places[i].name,0,-1);
-    return used;
-}
-
 /* The view is paused in this dialog. Reuse distances until the user closes it. */
 static float *nearby(const u8 *data, size_t size, cz_map_point_t origin, int backend)
 {
@@ -166,7 +151,7 @@ bool cz_map_choose_named(cz_map_point_t origin, cz_map_point_t *selected, int ba
     const char *path = cz_map_sapporo() ? "/sd/maps/jp/places.bin" : cz_map_optional("places.bin","/sd/maps/places.bin");
     char *data = NULL;
     size_t size = 0;
-    if (cz_map_pack_active()>=0 || cz_map_tokyo() || cz_map_sapporo()) {
+    {
         cz_stat_t st;
         if (cz_stat(path,&st) < 0 || !st.size || st.size > MAX_BYTES ||
             cz_read_file(path,&data,&size) < 0) {
@@ -204,8 +189,7 @@ bool cz_map_choose_named(cz_map_point_t origin, cz_map_point_t *selected, int ba
                 break;
             }
         }
-        int n = data ? cz_map_rank_distances((u8 *)data,size,query,origin,scores,distance2,hits,RESULTS)
-                     : town(query,origin,hits);
+        int n = cz_map_rank_distances((u8 *)data,size,query,origin,scores,distance2,hits,RESULTS);
         if (n <= 0) {
             cz_ui_message("Places",n ? "Invalid places.bin" : "No matching places");
             if (n < 0) break;

@@ -104,8 +104,7 @@ Use `CZ_MAPS_JAPAN=1` with the local image test to check regional navigation.
 
 ## Private Tokyo test image
 
-The repository and standard release contain only code and the original
-[Port Azure map](maps-basemap.md). The following commands use Python 3.9+
+The repository and standard release contain only code. The following commands use Python 3.9+
 and the usual build tools from the repository root. Run the first two on
 a development machine. The image step replaces the disposable local.img.
 
@@ -160,7 +159,7 @@ point count followed by signed 16-bit east/north metre pairs. Kinds 1–3 are
 parks, water and buildings, 4–6 rails and two road widths, 7 the walk, 8 a
 label ID and 10 a building box with height in metres. Files are limited to
 192 KiB each and records to 128 points. A missing or rejected street layer
-selects the fictional fallback when neither Tokyo format loads at launch.
+leaves the view on No Data if no other pack is available.
 All map buffers are released on exit.
 
 The camera applies one fixed-point rotation to street geometry, label

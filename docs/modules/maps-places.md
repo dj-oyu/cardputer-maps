@@ -24,8 +24,7 @@ approximate centres using bounding boxes. Display names prefer English.
 The file starts with POI1 followed by 128-byte records containing signed
 little-endian metre coordinates (two 16-bit values), a 60-byte UTF-8 name
 and 64 bytes of keywords. Both fields are NUL terminated and may be shortened.
-The app reads at most 256 KiB per search session. Port Azure uses its own
-landmarks without a file. Tokyo requires a valid local index.
+The app reads at most 256 KiB per search session. Search requires a valid local index.
 
 The host Maps tests cover sorting, result limits, multiple terms, empty
 results and malformed records. For QEMU, try **cafe** and select the first

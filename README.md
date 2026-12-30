@@ -64,8 +64,7 @@ To prepare the original regional overview, run the following command.
 python3 -B tools/maps/fetch.py --japan
 ```
 
-Follow the [SD layout](docs/modules/maps.md#regional-preview). The
-fictional town works without downloads. For nationwide geometry see the
+Follow the [SD layout](docs/modules/maps.md#regional-preview). Without installed data Maps shows **No Data**. For nationwide geometry see the
 [Actions conversion and assembly guide](docs/modules/maps-japan.md).
 The workflow retains public artifacts for one day. Map files stay out
 of Git. Software is [MIT](LICENSE). Map data has separate terms.

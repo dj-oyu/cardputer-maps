@@ -286,7 +286,13 @@ static void draw_map(void)
     if (nav.mpp>8) {
         if (!cz_map_wide_draw(hud && nav.pinned && pin_name[0]) && hud) badge(4,34,"No atlas",CZ_ORANGE);
     } else if (cz_map_tokyo() || browsing()) cz_map_city(buildings);
-    else cz_map_basemap();
+    else {
+        cz_gfx_fill_rect(0,CZ_MAP_TOP,320,CZ_MAP_HEIGHT,INK);
+        badge(137,67,"No Data",CZ_WHITE);
+        badge(70,94,"A: Maps   M: Atlas   Esc: Exit",MINT);
+        cz_gfx_set_clip(&old);
+        return;
+    }
     if (nav.mpp<=8 && !receiving && !browsing() && !routing && !cz_map_trip_active())
         for (int w = 5; w >= 3; w -= 2)
             for (unsigned i = 1; i < cz_map_route_count; ++i)
@@ -367,7 +373,7 @@ static void gps_label(char *buf, size_t size)
 static void draw(unsigned rate, bool paused)
 {
     draw_map();
-    if (!hud) return;
+    if (!hud || (!cz_map_tokyo() && !browsing())) return;
     char buf[60];
     bool live = live_position();
     if (receiving)
@@ -468,6 +474,7 @@ void map_profile_draw(bool boxes, unsigned k)
     routing = false;
     heading = k != 0;
     nav.gnss.course_deg = course = k*27;
+    if (!cz_map_route_count) return;
     nav.center = nav.position = cz_map_route[k*(cz_map_route_count-1)/4];
     nav.mpp = 4-k;
     nav.trail[0].point = nav.position;
@@ -478,7 +485,6 @@ void map_profile_reset(void) { cz_map_reset(&nav); }
 
 static const char *power_label(void)
 {
-    if (!cz_map_tokyo() && !browsing()) return "G  Sim signal";
     switch (cap_ext_state()) {
     case CAP_EXT_ON:  return "G  5V Ext ON";
     case CAP_EXT_OFF: return "G  5V Ext OFF";
@@ -544,7 +550,7 @@ static const struct { const char *name; int lat,lon; } cities[]={
 static const char *map_label(int i, bool menu)
 {
     const char *id=cz_map_pack_name(i);
-    if (!id) return cz_map_tokyo() ? "Tokyo" : "Port Azure";
+    if (!id) return cz_map_tokyo() ? "Tokyo" : "Maps";
     if (!strcmp(id,"tokyo")) return "Tokyo";
     if (!strcmp(id,"tokyo-local")) return menu ? "Tokyo (local)" : "Tokyo";
     if (!strcmp(id,"sapporo")) return "Sapporo";
@@ -656,6 +662,8 @@ wait_for_input:
         if (type == CZ_UI_EV_TICK && timer) step(rate == 1 ? 1 : rate/4);
         if (!cz_ui_key_down(&ev)) continue;
         int key = ev.key.code;
+        if (!available && !cz_map_region_active() && key!=CZ_KEY_A &&
+            key!=CZ_KEY_M && key!=CZ_KEY_ESC) continue;
         if (key==CZ_KEY_G && (cz_map_tokyo() || browsing())) {
             if (ev.key.action!=CZ_KEY_PRESSED) goto wait_for_input;
             int state=cap_ext_state();
@@ -837,7 +845,6 @@ wait_for_input:
         case CZ_KEY_N: paused = true; step(1); break;
         case CZ_KEY_T: rate = rate == 1 ? 8 : rate == 8 ? 32 : 1; break;
         case CZ_KEY_SPACE: paused = !paused; break;
-        case CZ_KEY_G: cz_map_signal(&nav); route_to_pin(); break;
         case CZ_KEY_W:
             pin_name[0]=0;
             if (nav.pinned) nav.pinned = routing = false;

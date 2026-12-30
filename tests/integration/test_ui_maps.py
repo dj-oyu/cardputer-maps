@@ -6,7 +6,7 @@ from czlib import test, check, image_diff, read_png
 
 @test("maps", "ui")
 def ui_maps(ctx):
-    """Exercise the receiver, camera, prefecture zoom and named pins."""
+    """Check that an empty SD stays in the no-data state."""
     g = ctx.guest("ui-maps", sd=ctx.sd_image("ui"))
     g.start()
     try:
@@ -25,86 +25,17 @@ def ui_maps(ctx):
             return path
 
         start = capture("start")
-        time.sleep(1.5)
-        moved = capture("move", "SPACE")
-        check(image_diff(start, moved) > .02, "no visible movement")
-        lost = capture("lost", "g", "n", "n", "n")
-        fixed = capture("fixed", "g")
-        check(image_diff(lost, fixed) > .005, "no reacquisition")
-        pin = capture("pin", "i", "RIGHT", "w")
-        follow = capture("follow", "ENTER")
-        check(image_diff(pin, follow) > .02, "did not recenter")
-        capture("detail", "i")
-        rotated = capture("heading", "u")
-        back = capture("north", "u")
-        check(image_diff(rotated, back) > .05, "course-up view unchanged")
-        turned = capture("manual", "e", "e")
-        check(image_diff(back, turned) > .05, "manual bearing unchanged")
-        north = capture("reset", "q", "0")
-        check(image_diff(north, back) < .02, "north reset moved the map")
-        bare = capture("bare", "TAB")
-        check(image_diff(north, bare) > .003, "HUD did not hide")
-        restored = capture("hud", "TAB")
-        check(image_diff(north, restored) < .02, "HUD did not return")
-        half = capture("half", "i")
-        quarter = capture("quarter", "i")
-        check(image_diff(half, quarter) > .01, "quarter zoom unchanged")
-        pan = capture("fine-pan", "RIGHT")
-        check(image_diff(quarter, pan) > .01, "fine pan unchanged")
-        capture("help", "h")
-        overview = capture("overview", "ESC", "o", "o", "o", "o", "o")
-
-        # The virtual town has no atlas SD files. Check the scale in the
-        # OS title independently of the background and the system clock.
-        def title(path):
-            w, h, rows = read_png(path)
-            return tuple(row[:3*w//2] for row in rows[:12*h//170])
-
-        scales = [title(overview)]
-        for mpp in (16, 32, 64, 128, 250, 500, 1000, 2000):
-            scales.append(title(capture(f"wide-{mpp}", "o")))
-        check(len(set(scales)) == len(scales), "wide zoom skipped or repeated a scale")
-        check(title(capture("wide-limit", "o")) == scales[-1], "prefecture zoom exceeded limit")
-        again = capture("detail-back", *(["i"] * 8))
-        check(image_diff(overview, again) < .01, "zoom round trip changed camera or pin")
-
-        # A single 2 km/px pan exceeds the demo pack. Keep the
-        # same focus at 16 m/px until the user explicitly recentres.
-        capture("far", *(["o"] * 8 + ["RIGHT"]))
-        blocked = capture("outside", *(["i"] * 8))
-        check(title(blocked) == scales[1], "zoom jumped outside the active pack")
-        time.sleep(1.4)
-        home = capture("home", "ENTER", "i")
-        check(title(home) == scales[0], "could not return to local detail")
-
-        ignored = capture("no-jumps", "j", "k")
-        check(image_diff(home, ignored) < .01, "preview shortcut changed the map")
-        results = capture("cafe-results", "s", "c", "a", "f", "e", "ENTER")
-        named = capture("cafe-pin", "ENTER")
-        check(image_diff(results, named) > .1, "search result was not opened")
-        hidden = capture("cafe-bare", "TAB")
-        shown = capture("cafe-restored", "TAB")
-        cleared = capture("cafe-clear", "w")
-        check(image_diff(named, shown) < .01, "HUD toggle lost the named pin")
-
-        # Compare only the right-hand card, excluding the route, compass
-        # and distance HUD. A pin marker alone must not satisfy the check.
-        def card(path):
-            w, h, rows = read_png(path)
-            for row in rows[46*h//170:98*h//170]:
-                for x in range(208*w//320, 316*w//320):
-                    yield row[3*x:3*x+3]
-
-        pixels = list(card(named))
-        for other in (hidden, cleared):
-            changed = sum(a != b for a, b in zip(pixels, card(other)))
-            check(changed > len(pixels) * .5, "search details pane did not toggle")
+        idle = capture("no-data", "RIGHT", "i", "s", "w", "g")
+        check(image_diff(start, idle) < .01, "empty map acquired a simulated position")
+        menu = capture("no-packs", "a")
+        check(image_diff(idle, menu) > .002, "missing packs were not reported")
+        time.sleep(1.6)
         g.key("ESC")
         time.sleep(.5)
         check(not g.faulted(), f"fault: {g.faulted()}")
     finally:
         g.stop()
-    return "simulated receiver, pan, prefecture zoom and named pin"
+    return "empty SD, no simulated map or search results"
 
 
 @test("maps-tokyo", "ui")

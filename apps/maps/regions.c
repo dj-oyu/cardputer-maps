@@ -290,7 +290,7 @@ bool cz_map_wide_draw(bool pane)
     const cz_map_grid_t *g=cz_map_grid(cz_map_pack_active());
     if (!g && cz_map_tokyo()) g=&cap_tokyo_grid;
     const cz_color_t blank=CZ_RGB(222,229,232);
-    if (!g) { /* The fictional demo has no geographic origin. */
+    if (!g) { /* No detail map is loaded. */
         cz_gfx_fill_rect(0,CZ_MAP_TOP,320,CZ_MAP_HEIGHT,blank);
         return false;
     }
