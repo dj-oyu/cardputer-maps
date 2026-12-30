@@ -100,7 +100,7 @@ static void example(void)
     write_pair(e,1,2,2);
     assert(PLAN(&g,P(0,0),P(0,300)) == -CZ_EINVAL);
     write_pair(e,1,2,3);
-    write_pair(v,0,-2049,0);
+    write_pair(v,0,-8193,0);
     assert(PLAN(&g,P(0,0),P(0,300)) == -CZ_EINVAL);
     assert(!allocations);
     g.nedges=0;
@@ -146,6 +146,64 @@ static void pairs(void)
     cz_jp_walk_reset();
 }
 
+static void alternatives(void)
+{
+    u8 v[24], e[16];
+    cz_jp_cell_t g={.vertices=v,.edges=e,.nvertices=6,.nedges=4};
+    /* Nearest snaps imply a 700 m detour. Two slightly farther snaps
+     * provide a 100 m mapped path, without adding gaps to path length. */
+    write_pair(v,0,0,5);
+    write_pair(v,1,0,305);
+    write_pair(v,2,100,305);
+    write_pair(v,3,100,5);
+    write_pair(v,4,0,-11);
+    write_pair(v,5,100,-11);
+    write_pair(e,0,0,1);
+    write_pair(e,1,1,2);
+    write_pair(e,2,2,3);
+    write_pair(e,3,4,5);
+    assert(PLAN(&g,P(0,0),P(100,0)) == 2 && metres == 100);
+    assert(route[0].north == -11 && route[1].north == -11);
+    assert(PLAN(&g,P(100,0),P(0,0)) == 2 && metres == 100);
+    assert(PLAN(&g,P(0,5),P(100,5)) == 4 && metres == 700);
+    cz_jp_walk_reset();
+    /* Do not trade excessive unsupported gaps for a short path. */
+    write_pair(v,4,0,-21);
+    assert(PLAN(&g,P(0,0),P(100,0)) == 4 && metres == 700);
+    cz_jp_walk_reset();
+    /* A 20 m saving cannot justify 12 extra metres off the graph. */
+    write_pair(v,4,0,-11);
+    write_pair(v,1,0,15);
+    write_pair(v,2,100,15);
+    assert(PLAN(&g,P(0,0),P(100,0)) == 4 && metres == 120);
+    cz_jp_walk_reset();
+    /* An isolated path around the midpoint must not consume both gaps. */
+    write_pair(v,1,0,305);
+    write_pair(v,2,20,305);
+    write_pair(v,3,20,5);
+    write_pair(v,4,10,0);
+    write_pair(v,5,10,-10);
+    assert(PLAN(&g,P(0,0),P(20,0)) == 4 && metres == 620);
+    cz_jp_walk_reset();
+    g.nvertices = 2;
+    g.nedges = 1;
+    /* A shared nearest junction is not a route between distinct fixes.
+     * If a second snap is available, try it in both directions. */
+    write_pair(v,0,0,0);
+    write_pair(v,1,100,0);
+    assert(PLAN(&g,P(0,0),P(20,0)) == -CZ_EHOSTUNREACH && !metres);
+    assert(PLAN(&g,P(20,0),P(0,0)) == -CZ_EHOSTUNREACH && !metres);
+    assert(PLAN(&g,P(3,4),P(0,0)) == 1 && !metres);
+    assert(PLAN(&g,P(0,0),P(48,0)) == 2 && metres == 100);
+    assert(PLAN(&g,P(48,0),P(0,0)) == 2 && metres == 100);
+    cz_jp_walk_reset();
+    /* Coordinates in neighboring cells may span more than 65535 dm. */
+    write_pair(v,0,-8192,-8192);
+    write_pair(v,1,8192,8192);
+    assert(PLAN(&g,P(-8192,-8192),P(8192,8192)) == 2 && metres == 23171);
+    cz_jp_walk_reset();
+}
+
 static void large(void)
 {
     /* Largest representable vertex id and large aggregate distance, with
@@ -173,6 +231,7 @@ int main(void)
 {
     example();
     pairs();
+    alternatives();
     large();
     puts("National walk: disconnected snaps, shortest paths, cache, malformed and large cells passed");
 }

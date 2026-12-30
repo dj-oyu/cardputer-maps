@@ -1,0 +1,164 @@
+"""Format and graph checks for the optional JWA2 converter."""
+from collections import Counter
+import random
+import tempfile
+import unittest
+from pathlib import Path
+import struct
+import zlib
+
+import japan_walk2 as walk
+import walk_subset
+
+
+def layers(root):
+    raw = (root / "walk2.idx").read_bytes()
+    magic, count, stride, crc, size, flags, lo, hi = walk.INDEX.unpack_from(raw)
+    assert (magic, stride, size, flags) == (b"JWA2", 36, 32, 0)
+    assert len(raw) == size + count*stride and zlib.crc32(raw[size:]) == crc
+    last = -1
+    for x, y, *row in walk.ROW.iter_unpack(raw[size:]):
+        key = (y << 16) | x
+        assert last < key
+        last = key
+        blobs = []
+        for pos in (0, 4):
+            offset, packed, length, expected = row[pos:pos+4]
+            if not packed:
+                assert not (offset or length or expected)
+                blobs.append(b"")
+                continue
+            shard = packed >> 22
+            file = (root / f"v{shard:03d}.bin").read_bytes()
+            assert walk.SHARD_HEADER.unpack_from(file) == (b"JWS2", shard, lo, hi)
+            data = zlib.decompress(file[offset:offset+(packed & ((1 << 22)-1))], -15)
+            assert len(data) == length and zlib.crc32(data) == expected
+            blobs.append(data)
+        yield blobs
+
+
+class TestWalk2(unittest.TestCase):
+    def test_boundary(self):
+        # Distinct, overlapping grade-separated ways with coincident vertices.
+        xml = """<osm>
+          <node id="9000000001" lon="139.99999" lat="35.001">
+            <tag k="entrance" v="main"/></node>
+          <node id="2" lon="140.00001" lat="35.001"/>
+          <node id="3" lon="139.99999" lat="35.001"/>
+          <node id="4" lon="140.00001" lat="35.001"/>
+          <node id="5" lon="140.00002" lat="35.001">
+            <tag k="foot" v="no"/></node>
+          <way id="10"><nd ref="9000000001"/><nd ref="2"/>
+            <tag k="highway" v="steps"/><tag k="level" v="-1"/></way>
+          <way id="11"><nd ref="3"/><nd ref="4"/><nd ref="5"/>
+            <tag k="highway" v="footway"/><tag k="indoor" v="yes"/></way>
+          <way id="12"><nd ref="9000000001"/><nd ref="2"/>
+            <tag k="amenity" v="cafe"/><tag k="name" v="Seam"/></way>
+        </osm>"""
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp)/"test.osm"
+            source.write_text(xml, encoding="utf-8")
+            out = Path(tmp)/"pack"
+            stats = walk.build([source, source], out)
+            self.assertEqual(stats["cells"], 2)
+            self.assertEqual(stats["pois"], 1)
+            self.assertEqual(stats["sd_bytes"], sum(p.stat().st_size for p in out.iterdir()
+                                                   if p.suffix in (".idx", ".bin")))
+            west, east = layers(out)
+            self.assertEqual(walk.POI.unpack_from(west[0]), (b"POI2", 1))
+            self.assertIn(b"Seam", west[0])
+            self.assertFalse(east[0])
+            for _, graph in (west, east):
+                self.assertEqual(walk.NET.unpack_from(graph), (b"NET2", 4, 2, 4))
+                edges = list(struct.iter_unpack("<HH", graph[32:40]))
+                self.assertEqual(len({v for pair in edges for v in pair}), 4)
+                self.assertEqual({uid for _, uid in walk.BORDER.iter_unpack(graph[40:])},
+                                 {9000000001, 2, 3, 4})
+
+    def test_chain_topology(self):
+        # A loop, a fork and a long chain with a reverse-numbered middle.
+        pairs = [(0, 1), (1, 2), (2, 0), (3, 4), (4, 5), (4, 6), (6, 7),
+                 (8, 9), (9, 10), (10, 11), (12, 8), (13, 12)]
+        path = list(range(14, 2015))
+        random.Random(58).shuffle(path)
+        pairs.extend(sorted(zip(path, path[1:])))
+        nv = 2015
+        vertices = b"".join(struct.pack("<hh", i, 0) for i in range(nv))
+        border = walk.BORDER.pack(6, 1 << 33)
+        graph = (walk.NET.pack(b"NET2", nv, len(pairs), 1) + vertices
+                 + b"".join(struct.pack("<HH", *p) for p in pairs) + border)
+        stats = Counter()
+        data, blob = walk.compress_layer(graph, stats)
+        self.assertEqual(zlib.decompress(blob, -15), data)
+        self.assertLess(len(blob), len(walk.deflate(graph)))
+        self.assertEqual(stats["chain_savings"], len(walk.deflate(graph))-len(blob))
+        self.assertEqual(walk.NET.unpack_from(data), (b"CHN2", nv, len(pairs), 1))
+        pos = walk.NET.size + 4*nv
+        self.assertEqual(data[walk.NET.size:pos], vertices)
+        decoded = []
+        while len(decoded) < len(pairs):
+            count, = struct.unpack_from("<H", data, pos)
+            self.assertGreater(count, 0)
+            ids = struct.unpack_from(f"<{count+1}H", data, pos+2)
+            decoded.extend(zip(ids, ids[1:]))
+            pos += 4 + count*2
+        self.assertEqual(data[pos:], border)
+        self.assertCountEqual(map(sorted, pairs), map(sorted, decoded))
+
+    def test_keep_net_when_smaller(self):
+        pairs = b"".join(struct.pack("<HH", 0, i) for i in range(1, 1000))
+        graph = walk.NET.pack(b"NET2", 1000, 999, 0) + bytes(4000) + pairs
+        data, blob = walk.compress_layer(graph, Counter())
+        self.assertEqual(data, graph)
+        self.assertLessEqual(len(blob), len(walk.deflate(walk.chains(graph))))
+
+    def test_access(self):
+        base = {"highway": "footway", "tunnel": "yes"}
+        self.assertTrue(walk.walkable(base))
+        for k, value in (("foot", "no"), ("access", "private"), ("fee", "yes"),
+                         ("oneway:foot", "yes"), ("foot:conditional", "yes @ (Mo)"),
+                         ("conveying", "forward"), ("highway", "motorway")):
+            self.assertFalse(walk.walkable({**base, k: value}))
+
+    def test_join_extract_and_reject_mix(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parts = []
+            for n in (0, 1):
+                source = root/f"{n}.osm"
+                source.write_text(f'<osm><node id="{n+2}" lon="{140+n}" lat="35">'
+                                  '<tag k="amenity" v="toilets"/></node></osm>', encoding="utf8")
+                part = root/f"region{n}"
+                walk.build([source], part)
+                parts.append(part)
+            walk_subset.build(parts, root/"both")
+            self.assertEqual(len(list(layers(root/"both"))), 2)
+            walk_subset.build([root/"both"], root/"near", [(5600,1400)])
+            self.assertEqual(list(layers(root/"near")), list(layers(parts[0])))
+            walk_subset.build(parts+parts, root/"overlap")
+            self.assertEqual(list(layers(root/"overlap")), list(layers(root/"both")))
+            source.write_text('<osm><node id="7" lon="140" lat="35"><tag k="name" v="Coffee"/>'
+                              '<tag k="amenity" v="cafe"/></node></osm>', encoding="utf8")
+            walk.build([source], root/"different")
+            with self.assertRaises(ValueError):
+                walk_subset.build(parts+[root/"different"], root/"incompatible")
+            blob = parts[1]/"v000.bin"
+            blob.write_bytes((parts[0]/"v000.bin").read_bytes())
+            with self.assertRaises(ValueError):
+                walk_subset.build(parts, root/"bad")
+            self.assertFalse((root/"bad"/"walk2.idx").exists())
+
+    def test_poi_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp)/"test.osm"
+            source.write_text("""<osm><node id="2" lon="140" lat="35">
+              <tag k="amenity" v="toilets"/></node></osm>""", encoding="utf-8")
+            out = Path(tmp)/"pack"
+            walk.build([source], out)
+            (places, graph), = layers(out)
+            self.assertIn(b"Toilets", places)
+            self.assertFalse(graph)
+
+
+if __name__ == "__main__":
+    unittest.main()

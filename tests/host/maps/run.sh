@@ -50,3 +50,6 @@ build/maps-host/jp_walk_verify
 ${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined \
     -Iinclude -Iapps/maps tests/host/maps/jp_find_verify.c -lm -o build/maps-host/jp_find_verify
 build/maps-host/jp_find_verify
+
+${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -Iinclude -Iapps/maps tests/host/maps/jp_reader_verify.c apps/maps/jp_walk.c -lm -o build/maps-host/jp_reader_verify
+build/maps-host/jp_reader_verify

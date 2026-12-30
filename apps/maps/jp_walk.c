@@ -6,12 +6,13 @@
 #include <cz/mem.h>
 #include <math.h>
 
-enum { HALF = 2048, SNAP = 125, NONE = 65535, MAX_EDGES = 524288 };
+enum { HALF = 8192, SNAP = 125, EXTRA = 15, PENALTY = 4, NONE = 65535, MAX_EDGES = 524288 };
 typedef struct {
-    u32 first, cost;
+    u64 cost;
+    u32 first;
     u16 component, parent, slot, heap;
 } node_t;
-typedef struct { u16 to, dm; } arc_t;
+typedef struct { u16 to; u32 dm; } arc_t;
 
 static cz_jp_cell_t source;
 static node_t *nodes;
@@ -88,7 +89,7 @@ static int prepare(const cz_jp_cell_t *cell)
     for (unsigned i = 0; i < m; i++) {
         cooperate(i);
         unsigned a = word(cell->edges+4*i), b = word(cell->edges+4*i+2);
-        /* At most 57927 dm across a 4096 m square. Preserve sub-metre
+        /* Up to 231705 dm across merged cells. Preserve sub-metre
          * links rounded to coincident positions with a positive cost. */
         unsigned d = (unsigned)(sqrt(squared(point(a), point(b))) * 10 + .5);
         if (!d) d = 1;
@@ -129,7 +130,7 @@ static bool near_cell(cz_map_point_t p)
 }
 
 /* Independent nearest snaps can pick two disconnected paths. Find the
- * closest pair (by sum of squared snap gaps) sharing a component, requiring
+ * anchor pair (by sum of squared snap gaps) sharing a component, requiring
  * each gap to be <=125 m. Reuse the Dijkstra fields for these candidates. */
 static int snap_pair(cz_map_point_t a, cz_map_point_t b, unsigned *start, unsigned *end)
 {
@@ -203,6 +204,29 @@ static unsigned pop(void)
     return result;
 }
 
+/* Keep the nearest connected pair as a feasible upper bound on the gaps.
+ * At most 15 extra metres can buy access to another path, with a 4:1
+ * preference for mapped walking. Exact snaps stay fixed. An alternate may
+ * not be the opposite anchor or be as close to the other endpoint, so a
+ * single candidate cannot absorb both ends of a short walk. */
+static unsigned limit(cz_map_point_t p, unsigned anchor)
+{
+    unsigned d = squared(p,point(anchor));
+    if (!d) return 0;
+    unsigned r = (unsigned)sqrt(d) + EXTRA;
+    return r < SNAP ? r*r : SNAP*SNAP;
+}
+
+static unsigned gap_dm(unsigned id, cz_map_point_t p, cz_map_point_t other,
+                       unsigned anchor, unsigned opposite, unsigned max2)
+{
+    cz_map_point_t v = point(id);
+    unsigned d = squared(v,p);
+    if (id != anchor && (id == opposite || !max2 || d > max2 ||
+                         d >= (unsigned)squared(v,other))) return NONE;
+    return (unsigned)(sqrt(d)*10 + .5);
+}
+
 int cz_jp_walk(const cz_jp_cell_t *cell, cz_map_point_t from, cz_map_point_t to,
                cz_map_point_t *path, int cap, int *metres)
 {
@@ -216,28 +240,42 @@ int cz_jp_walk(const cz_jp_cell_t *cell, cz_map_point_t from, cz_map_point_t to,
     unsigned start = 0, end = 0;
     rc = snap_pair(from,to,&start,&end);
     if (rc) return rc;
+    unsigned a2 = limit(from,start), b2 = limit(to,end);
+    /* A sparse graph can put both anchors on one vertex. Outside the UI's
+     * 5 m arrival tolerance reserve it for the nearer endpoint. The other
+     * must reach a distinct vertex, or we have no mapped walk to show. */
+    bool shared = start == end && squared(from,to) > 25;
+    bool reserve_end = shared && squared(point(start),to) < squared(point(start),from);
+    used = 0;
     for (unsigned i = 0; i < source.nvertices; i++) {
-        nodes[i].cost = ~0u;
+        cooperate(i);
+        nodes[i].cost = ~0ull;
         nodes[i].slot = 0;
+        if (nodes[i].component == NONE || (reserve_end && i == start)) continue;
+        unsigned gap = gap_dm(i,from,to,start,end,a2);
+        if (gap != NONE) {
+            nodes[i].cost = PENALTY*gap;
+            nodes[i].parent = NONE;
+            decrease(i);
+        }
     }
-    nodes[start].cost = used = 0;
-    decrease(start);
-    unsigned visited = 0;
+    /* Virtual source and sink, with no synthetic edges in the returned
+     * polyline. The first destination popped need not have the best gap. */
+    unsigned visited = 0, best = NONE;
+    u64 score = ~0ull;
     while (used) {
         unsigned v = pop();
-        if (v == end) {
-            int count = 1;
-            for (unsigned w = v; w != start; w = nodes[w].parent)
-                if (++count > cap) return -CZ_ENOSPC;
-            for (int j = count; j; v = nodes[v].parent) path[--j] = point(v);
-            *metres = (int)((nodes[end].cost + 5) / 10);
-            return count;
+        if (nodes[v].cost >= score) break;
+        unsigned gap = gap_dm(v,to,from,end,start,b2);
+        if (gap != NONE && !(shared && !reserve_end && v == end) &&
+            nodes[v].cost + PENALTY*gap < score) {
+            best = v;
+            score = nodes[v].cost + PENALTY*gap;
         }
         for (unsigned i = nodes[v].first; i < nodes[v+1].first; i++) {
             cooperate(++visited);
             unsigned w = arcs[i].to;
-            /* At most 65535 arcs at 57927 dm each, including this step. */
-            unsigned d = nodes[v].cost + arcs[i].dm;
+            u64 d = nodes[v].cost + arcs[i].dm;
             if (d < nodes[w].cost) {
                 nodes[w].parent = v;
                 nodes[w].cost = d;
@@ -245,5 +283,15 @@ int cz_jp_walk(const cz_jp_cell_t *cell, cz_map_point_t from, cz_map_point_t to,
             }
         }
     }
-    return -CZ_EHOSTUNREACH;
+    if (best == NONE) return -CZ_EHOSTUNREACH;
+    int count = 1;
+    unsigned first = best;
+    while (nodes[first].parent != NONE) {
+        if (++count > cap) return -CZ_ENOSPC;
+        first = nodes[first].parent;
+    }
+    unsigned v = best;
+    for (int j = count; j; v = nodes[v].parent) path[--j] = point(v);
+    *metres = (int)((nodes[best].cost - nodes[first].cost + 5) / 10);
+    return count;
 }

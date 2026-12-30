@@ -96,41 +96,47 @@ int cz_jp_find(const cz_jp_cell_t *cell, cz_map_point_t from, const char *query,
     const u8 *p=cell->places;
     unsigned left=cell->place_bytes;
     u64 deadline=cz_time_us()+4000;
-    for (unsigned i=0;i<cell->nplaces;i++) {
-        if (!(i%32) && cz_time_us()>=deadline) {
-            cz_yield();
-            deadline=cz_time_us()+4000;
-        }
-        if (left<6) return -CZ_EINVAL;
-        cz_map_point_t pos={(i16)(p[0]|(p[1]<<8)),(i16)(p[2]|(p[3]<<8))};
-        unsigned kind=p[4], bytes=p[5];
-        const char *name=(const char *)p+6;
-        if (!in_range(pos) || kind>=CZ_ARRAY_SIZE(kinds) || !bytes ||
-            bytes>left-6 || memchr(name,0,bytes)) return -CZ_EINVAL;
-        p+=6+bytes;
-        left-=6+bytes;
-        const char *tab=memchr(name,'\t',bytes);
-        unsigned size=tab?(unsigned)(tab-name):bytes;
-        if (!size) return -CZ_EINVAL;
+    unsigned i=0;
+    for (;;) {
+        for (;i<cell->nplaces;i++) {
+            if (!(i%32) && cz_time_us()>=deadline) {
+                cz_yield();
+                deadline=cz_time_us()+4000;
+            }
+            if (left<6) return -CZ_EINVAL;
+            cz_map_point_t pos={(i16)(p[0]|(p[1]<<8)),(i16)(p[2]|(p[3]<<8))};
+            unsigned kind=p[4], bytes=p[5];
+            const char *name=(const char *)p+6;
+            if (!in_range(pos) || kind>=CZ_ARRAY_SIZE(kinds) || !bytes ||
+                bytes>left-6 || memchr(name,0,bytes)) return -CZ_EINVAL;
+            p+=6+bytes;
+            left-=6+bytes;
+            const char *tab=memchr(name,'\t',bytes);
+            unsigned size=tab?(unsigned)(tab-name):bytes;
+            if (!size) return -CZ_EINVAL;
 
-        u32 d=distance2(from,pos);
-        if (used==cap && top[used-1].d<=d) continue;
-        if (nt) {
-            char record[256];
-            memcpy(record,name,bytes);
-            record[bytes]=0;
-            fold(record);
-            unsigned j=0;
-            while (j<nt && ((category[j]&(1u<<kind)) || strstr(record,terms[j]))) ++j;
-            if (j!=nt) continue;
+            u32 d=distance2(from,pos);
+            if (used==cap && top[used-1].d<=d) continue;
+            if (nt) {
+                char record[256];
+                memcpy(record,name,bytes);
+                record[bytes]=0;
+                fold(record);
+                unsigned j=0;
+                while (j<nt && ((category[j]&(1u<<kind)) || strstr(record,terms[j]))) ++j;
+                if (j!=nt) continue;
+            }
+            int at=used;
+            while (at && top[at-1].d>d) --at;
+            if (used<cap) ++used;
+            memmove(top+at+1,top+at,(used-at-1)*sizeof(*top));
+            top[at]=(struct match){name,pos,d,size};
         }
-        int at=used;
-        while (at && top[at-1].d>d) --at;
-        if (used<cap) ++used;
-        memmove(top+at+1,top+at,(used-at-1)*sizeof(*top));
-        top[at]=(struct match){name,pos,d,size};
+        if (left) return -CZ_EINVAL;
+        unsigned consumed=cell->place_bytes;
+        if (!cz_jp_more(cell,from,used==cap?top[used-1].d:~0u)) break;
+        left=cell->place_bytes-consumed;
     }
-    if (left) return -CZ_EINVAL;
     for (int i=0;i<used;++i) {
         hits[i].point=top[i].pos;
         copy_label(hits[i].name,sizeof hits[i].name,top[i].name,top[i].len);
@@ -166,7 +172,7 @@ bool cz_jp_choose(const cz_jp_cell_t *cell, cz_map_point_t from, cz_map_point_t 
             snprintf(values[i],sizeof values[i],"%d m",(int)round(sqrt(distance2(from,hits[i].point))));
             distances[i]=values[i];
         }
-        int choice=cz_ui_menu_ex("Nearest places",names,distances,n,0);
+        int choice=cz_ui_menu_ex(cz_jp_partial()?"Nearby (partial)":"Nearest places",names,distances,n,0);
         if (choice>=0 && choice<n) {
             *pin=hits[choice].point;
             copy_label(name,capacity,names[choice],strlen(names[choice]));

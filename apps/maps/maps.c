@@ -52,6 +52,18 @@ static const cz_jp_cell_t *navigation_cell(void)
     return g ? cz_jp_load(g->lat_e7,g->lon_e7) : NULL;
 }
 
+static const cz_jp_cell_t *nearby_places(void)
+{
+    const cz_map_grid_t *g=cz_map_grid(cz_map_pack_active());
+    return g ? cz_jp_first(g->lat_e7,g->lon_e7) : NULL;
+}
+
+static bool indirect_walk(void)
+{
+    double direct=hypot(nav.pin.east-nav.position.east,nav.pin.north-nav.position.north);
+    return distance_m>2.5*direct+50;
+}
+
 static bool can_walk(void)
 {
     if (!national_view()) return cz_map_has_graph();
@@ -68,8 +80,17 @@ static void route_to_pin(void)
         return;
     }
     if (national_view()) {
-        const cz_jp_cell_t *cell=navigation_cell();
-        if (cell) path_count=cz_jp_walk(cell,nav.position,nav.pin,path,CZ_ARRAY_SIZE(path),&distance_m);
+        const cz_map_grid_t *g=cz_map_grid(cz_map_pack_active());
+        if (!g) return;
+        const cz_jp_cell_t *cell=cz_jp_corridor(g->lat_e7,g->lon_e7,nav.position,nav.pin);
+        if (!cell) return;
+        path_count=cz_jp_walk(cell,nav.position,nav.pin,path,CZ_ARRAY_SIZE(path),&distance_m);
+        if (path_count<=0) {
+            uintptr_t before=(uintptr_t)cell->vertices;
+            const cz_jp_cell_t *joined=cz_jp_extended(g->lat_e7,g->lon_e7);
+            if (joined && (uintptr_t)joined->vertices!=before)
+                path_count=cz_jp_walk(joined,nav.position,nav.pin,path,CZ_ARRAY_SIZE(path),&distance_m);
+        }
         return;
     }
     path_count = cz_map_path(nav.position,nav.pin,path,CZ_ARRAY_SIZE(path),&distance_m);
@@ -482,7 +503,7 @@ static void draw(unsigned rate, bool paused)
         cz_map_point_t end=path[path_count-1];
         int gaps=(int)round(hypot(nav.position.east-path[0].east,nav.position.north-path[0].north))+
                  (int)round(hypot(nav.pin.east-end.east,nav.pin.north-end.north));
-        snprintf(buf,sizeof buf,"Path %d m  Gaps %d m",distance_m,gaps);
+        snprintf(buf,sizeof buf,"%s %d m  Gaps %d m",indirect_walk()?"Detour":"Path",distance_m,gaps);
     } else if (routing && path_count>0)
         snprintf(buf,sizeof buf,"Walk %d m",distance_m);
     else if (routing)
@@ -851,7 +872,7 @@ wait_for_input:
                     break;
                 }
                 from=live_position()?nav.position:nav.center;
-                chosen=cz_jp_choose(navigation_cell(),from,&pin,pin_name,sizeof pin_name);
+                chosen=cz_jp_choose(nearby_places(),from,&pin,pin_name,sizeof pin_name);
             } else {
                 chosen=cz_map_choose_named(from,&pin,backend,pin_name,sizeof pin_name);
             }

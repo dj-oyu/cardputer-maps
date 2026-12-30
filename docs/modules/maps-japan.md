@@ -131,8 +131,9 @@ out at wider zooms. A missing or unreadable neighbour can show No Data.
 
 ## Nearby search and walking
 
-Build an optional companion to the existing national ZIP files from local OSM extracts.
-Supply all regions to one invocation to combine overlapping cells. The current Actions
+For new deployments see [JWA2](#jwa2-split-navigation-files). The following
+instructions reproduce the older JWA1 baseline from local OSM extracts.
+Supply all regions to one invocation to combine overlapping cells. The original Japan map conversion
 workflow produces geometry only. For PBF, use the same pyosmium version as the geometry job.
 XML input is intended for small fixtures. Use a new output directory and allow temporary
 space for the SQLite feature table and its index.
@@ -164,9 +165,9 @@ is routed. Coverage depends on surface access tags. There is no indoor routing,
 national name index or long-distance graph. Regional jobs need a merge by cell
 before encoding, so concatenating independent directories will not work.
 
-### Candidate navigation layout for regional builds (design only)
+### Storage baseline and early estimates
 
-Keep JPZ1 unchanged. JWA1 remains the installed prototype. To measure alternatives
+Keep JPZ1 unchanged. JWA1 is the comparison baseline. To measure alternatives
 run `python3 -B tools/maps/walk_size.py tokyo.osm sapporo.osm`. These Tokyo and
 Sapporo extracts cover partial cells. Bytes below include the directory in both
 totals and exclude attribution, sources, and any future cross-cell links.
@@ -177,41 +178,77 @@ totals and exclude attribution, sources, and any future cross-cell links.
 | 100 m | 7 | 99334 | 51661 | 46053 | 97982 |
 | 0 m | 7 | 90716 | 47051 | 41812 | 89131 |
 
-**Storage and compatibility.** Use independent DEFLATE streams per layer per
-cell. For the size experiment the index has a 16-byte header and 36-byte rows
-(key plus two JWA1 descriptors). Reserve a different magic for production.
-Add a fixed header with format version, header and row sizes, cell count,
-dataset ID, feature flags and directory CRC. Bind shards to the dataset ID.
-Validate lengths, offsets, expansion bounds and raw CRC before publishing a
-cache entry. Replace files as a set. Binary search the sorted directory.
-At 59336 rows this costs about 2.14 MB. A 1 GB incremental budget would allow
-about 16.8 kB per cell including both streams on that hypothetical grid.
-The geometry row count is only a planning scenario.
+### JWA2 split navigation files
 
-**Ownership.** Assign each facility to its home cell once, using OSM type and
-ID at conversion time. Keep the readable name, category, optional kana and
-English aliases and an optional entrance reference. Query neighboring cells
-in increasing order of distance to their bounding boxes until no nearer
-match can enter the top 32, with a radius and memory limit. Label partial
-results. Retain per-cell search without a country-wide text index.
+Use the **Regional walking data** workflow for Kanto and Hokkaido. It runs two
+independent jobs on the dedicated ci/walk-regions-v2 branch. The output includes
+the source URL and digest, conversion statistics and a verification pass over
+every compressed block. Artifacts expire after one day. The initial regional
+run used NET2. The current encoder also tries lossless CHN2 per block.
 
-**Walking.** Store an edge once, assigning ownership by endpoint node ID
-order. At a cell crossing, give both cells a boundary entry with a shared
-link ID, neighboring cell key and local vertex ID, including a reverse
-reference so either side can discover the edge. Use OSM identities during
-the build. Never join by rounded coordinates alone. Preserve access,
-direction, steps, level changes and explicit entrances. Keep indoor and
-underground connections only where supported by those tags. Prefer the
-mapped entrance to a building centre. Report gaps and unusually indirect
-routes. Contract degree-two chains only if routing attributes agree and
-keep their shape and distance. Expand neighboring graphs lazily with a
-bounded search and explicit incomplete status. The zero-overlap size above
-omits these additions and is not a usable routing format by itself.
+```sh
+python3 -B tools/maps/japan_walk2.py --out build/nav build/osm/*.osm.pbf
+python3 -B tools/maps/walk_subset.py --out build/both build/kanto build/hokkaido
+python3 -B tools/maps/walk_subset.py --out build/stations --center 5590 1427 --center 5654 1722 build/both
+```
 
-**Rollout.** Start with Kanto and Hokkaido as separate PBF jobs. Measure wall
-time, peak RSS, SQLite scratch space, bytes by layer, p95 and maximum cell
-sizes, and skipped edges. Partition by cell and reconcile overlapping
-regional extracts by original IDs before assigning local indices. Check
-reciprocal links, routes across seams and disconnected levels against the
-unpartitioned graph. Compare station access and cold SD reads on device.
-Only then size the eight-region build. Keep attribution and source hashes.
+The first command builds from source, including overlapping regional extracts.
+The second joins compatible outputs with a new dataset ID. An overlapping
+cell can be dropped only if all its place records exist in the retained cell
+and its graph is absent or identical. Rebuild from source for conflicting data. The third exports a 3 by 3 neighborhood at each station. The latter
+two preserve compressed blocks and verify each one before copying it.
+Install vNNN.bin, walk2-license.txt and walk2-sources.json under /sd/maps/japan/
+with Maps closed. Install walk2.idx last. An installed JWA2 directory supersedes
+JWA1 even when a particular cell is missing. Map display still uses JPZ1.
+
+* All values are little endian. The 32-byte JWA2 header contains magic, u32 row
+  count (1–100000), stride 36, row CRC32, header size 32, flags 0 and a 64-bit
+  dataset identifier. Rows sorted by y then x begin with u16 x, u16 y and have
+  two 16-byte JWA1 descriptors in facility, graph order. All zeros means absent.
+  Shard offsets include the 16-byte JWS2 header (magic, u32 shard number, u64
+  dataset identifier). Blocks use independent raw DEFLATE streams up to 4 MiB
+  uncompressed. The ID checks file pairing, not authenticity.
+* POI2 holds a u32 count followed by the same variable-length labels as WPC1.
+  Each place belongs to its home cell. Named areas use a mapped entrance when
+  available. A search reads up to nine cells, centre first, with a 4 MiB label
+  budget. Read the centre first, then open the nearest remaining cell only if
+  it could contain a closer hit than the 32nd result. Missing neighbors and
+  skipped streams produce a partial-results title.
+* NET2 holds u32 vertex, edge and border counts, the WPC1 vertices and edges,
+  then sorted pairs of u16 local vertex ID and u64 original OSM node ID.
+  Only edges straddling a seam are stored in both cells. CHN2 replaces edge
+  pairs with runs (u16 edge count followed by count+1 u16 indices). Select it
+  only when the DEFLATE result is smaller. Reconstruct every edge on load,
+  retaining intermediate snap targets, distances and bends.
+* The graph includes eligible indoor, underground and stepped paths. It omits
+  paid, restricted and one-way walking links. Floors connect by explicit shared
+  nodes. This is a simplified undirected network without turn restrictions or
+  real-time access data. Merge the cells intersecting the bounding rectangle
+  of the endpoints with a 250 m margin. Retry failed routes with up to eight
+  neighboring cells. The UI flags detours above 2.5 times the direct distance
+  plus 50 m. The graph uses at most 65535 vertices and
+  524288 edges. Dense neighborhoods may be clipped. The route limit is 512 points.
+* Endpoint selection starts from the nearest connected pair and permits
+  alternatives at most 15 m farther from either end, within 125 m overall.
+  Exact anchors stay fixed. Gap metres cost four times a routed metre during
+  selection and are shown separately. Routes are local suggestions only.
+
+
+### Regional pilot
+
+[Initial conversion](https://github.com/dj-oyu/cardputer-maps/actions/runs/52699525862)
+and [chain encoding](https://github.com/dj-oyu/cardputer-maps/actions/runs/52700508784)
+used matching input SHA-256 hashes. Below, decimal MB include the per-region
+index and shard headers. Conversion excludes download, verification and upload.
+The two runners may differ in speed. No monetary cost is inferred from job time.
+
+| Region | Cells | Places | NET2 MB | Mixed MB | Convert s | Peak RSS MiB | Scratch MB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Kanto | 5567 | 516723 | 58.371 | 57.720 | 211.47 | 2116 | 355.26 |
+| Hokkaido | 11081 | 85689 | 18.430 | 17.873 | 71.27 | 610 | 111.01 |
+
+An offline check compared all 13944 CHN2 blocks with their NET2 counterparts.
+Vertex order, undirected edge multisets and border tables matched exactly.
+The merged package includes 16646 cells and 75593339 bytes with attribution and
+provenance. Two overlaps contained ferry terminals. No surface geometry had
+to be replaced. These figures do not estimate national coverage.

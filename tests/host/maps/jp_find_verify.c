@@ -4,6 +4,9 @@
 
 static int prompts, menus, messages, yields;
 static bool cancel;
+bool cz_jp_more(const cz_jp_cell_t *c,cz_map_point_t from,u32 r)
+{ (void)c; (void)from; (void)r; return false; }
+bool cz_jp_partial(void) { return false; }
 u64 cz_time_us(void)
 {
     static u64 t;
