@@ -303,4 +303,3 @@ if __name__ == "__main__":
     parser.add_argument("--tmp", type=Path)
     args = parser.parse_args()
     print(json.dumps(build(args.sources, args.out, args.tmp)))
-
