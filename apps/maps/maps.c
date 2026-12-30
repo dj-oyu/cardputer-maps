@@ -2,6 +2,7 @@
 #include <cz/ui.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "nav.h"
 #include "tokyo.h"
@@ -158,6 +159,12 @@ static bool read_fix(void)
             break;
         }
     }
+    if (state==CAP_OUTSIDE && nav.follow &&
+        cz_map_japan_open(fix.lat_e7,fix.lon_e7,&pos)) {
+        reset_view();
+        available=buildings=true;
+        state=CAP_INSIDE;
+    }
     bool changed=state!=fix_state || (cz_map_region_active() &&
         (nav.gnss.lat_e7!=fix.lat_e7 || nav.gnss.lon_e7!=fix.lon_e7)) || nav.gnss.sats!=fix.sats ||
         nav.gnss.speed_dkph!=fix.speed_dkph || nav.gnss.course_deg!=fix.course_deg ||
@@ -200,6 +207,52 @@ static bool outside_pack(void)
     return p.east!=nav.center.east || p.north!=nav.center.north;
 }
 
+/* A national lookup changes the local coordinate origin. Never reuse a
+ * route, pin or GNSS point in the new coordinates. */
+static bool japan_at(int lat, int lon, int scale)
+{
+    cz_map_point_t pos;
+    if (!cz_map_japan_open(lat,lon,&pos)) return false;
+    reset_view();
+    available=true;
+    nav.center=nav.position=pos;
+    nav.follow=false;
+    nav.mpp=scale;
+    if (receiving) {
+        fix_state=CAP_NO_FIX;
+        read_fix();
+    }
+    return true;
+}
+
+/* Invert the tangent plane used by cz_map_wide_draw, including the
+ * fixed scales of legacy packs. Never extrapolate Zone IX across Japan. */
+static bool atlas_center(int *lat, int *lon)
+{
+    const cz_map_grid_t *g=cz_map_grid(cz_map_pack_active());
+    if (!g && cz_map_tokyo()) g=&cap_tokyo_grid;
+    if (!g) return false;
+    int dx=g->dx ? g->dx : (int)round(111320*cos(g->lat_e7*(3.141592653589793/1800000000.0)));
+    int dy=g->dy ? g->dy : 110940;
+    if (dx<10000 || dy<10000) return false;
+    double y=g->lat_e7+nav.center.north*1e7/dy;
+    double x=g->lon_e7+nav.center.east*1e7/dx;
+    if (y<190000000 || y>470000000 || x<1200000000 || x>1550000000) return false;
+    *lat=(int)round(y);
+    *lon=(int)round(x);
+    return true;
+}
+
+static bool japan_pan(int scale)
+{
+    int lat,lon;
+    if (nav.pinned || !atlas_center(&lat,&lon)) return false;
+    int angle=bearing;
+    if (!japan_at(lat,lon,scale)) return false;
+    bearing=angle;
+    return true;
+}
+
 static void zoom_step(int direction)
 {
     static const int scales[]={-2,-1,1,2,4,8,16,32,64,128,250,500,1000,2000};
@@ -208,6 +261,11 @@ static void zoom_step(int direction)
         int next=i+direction;
         if (next<0 || next>=(int)CZ_ARRAY_SIZE(scales)) return;
         if (scales[next]==8 && direction<0 && outside_pack()) {
+            if (nav.pinned) {
+                cz_ui_toast("W: clear pin before moving",1300);
+                return;
+            }
+            if (japan_pan(8)) return;
             cz_ui_toast("No detail here. Enter to return",1300);
             return;
         }
@@ -344,7 +402,9 @@ static void draw(unsigned rate, bool paused)
 
     pin_pane();
     if (nav.mpp>8 && outside_pack()) {
-        badge(4,131,"Outside pack  Enter: return",CZ_ORANGE);
+        int lat,lon;
+        if (!atlas_center(&lat,&lon) || !cz_map_japan_contains(lat,lon))
+            badge(4,131,"No detail  Enter: return",CZ_ORANGE);
         return;
     }
     if (!nav.pinned || (receiving && !live) || (!routing && pin_name[0])) return;
@@ -471,6 +531,64 @@ static void help(void)
         cz_gfx_text(16,34+12*i,rows[i],SMALL,CZ_WHITE,INK);
 }
 
+/* Coordinates are city shortcuts, not the storage keys used for bookmarks. */
+static const struct { const char *name; int lat,lon; } cities[]={
+    {"Tokyo",356812000,1397671000}, {"Sapporo",430687000,1413508000},
+    {"Sendai",382604000,1408824000}, {"Yokohama",354660000,1396220000},
+    {"Nagoya",351704000,1368816000}, {"Kyoto",349856000,1357588000},
+    {"Osaka",347026000,1354959000}, {"Hiroshima",343975000,1324755000},
+    {"Takamatsu",343508000,1340466000}, {"Fukuoka",335900000,1304207000},
+    {"Naha",262126000,1276810000}
+};
+
+static const char *map_label(int i, bool menu)
+{
+    const char *id=cz_map_pack_name(i);
+    if (!id) return cz_map_tokyo() ? "Tokyo" : "Port Azure";
+    if (!strcmp(id,"tokyo")) return "Tokyo";
+    if (!strcmp(id,"tokyo-local")) return menu ? "Tokyo (local)" : "Tokyo";
+    if (!strcmp(id,"sapporo")) return "Sapporo";
+    const cz_map_grid_t *g=cz_map_grid(i);
+    if (g && !g->zone) {
+        for (unsigned k=0;k<CZ_ARRAY_SIZE(cities);k++)
+            if (cities[k].lat/250000==g->lat_e7/250000 &&
+                cities[k].lon/250000==g->lon_e7/250000)
+                return menu && k==0 ? "Tokyo Station" :
+                       menu && k==1 ? "Sapporo Station" : cities[k].name;
+        if (!strncmp(id,"jp-",3)) return cz_map_japan_area();
+    }
+    return id;
+}
+
+static bool choose_japan(void)
+{
+    const char *names[CZ_ARRAY_SIZE(cities)+1];
+    for (unsigned k=0;k<CZ_ARRAY_SIZE(cities);k++) names[k]=cities[k].name;
+    names[CZ_ARRAY_SIZE(cities)]="Latitude / longitude";
+    int i=cz_ui_menu("Japan",names,CZ_ARRAY_SIZE(names),0);
+    if (i<0) return false;
+    int lat,lon;
+    if ((unsigned)i<CZ_ARRAY_SIZE(cities)) {
+        lat=cities[i].lat;
+        lon=cities[i].lon;
+    } else {
+        char buf[48]={0}, *end;
+        if (cz_ui_input("Japan","Lat lon (35.6812 139.7671)",buf,sizeof buf,false)<0) return false;
+        double a=strtod(buf,&end);
+        if (*end!=' ' && *end!=',') goto invalid;
+        double b=strtod(end+1,&end);
+        if (*end || !(a>=19 && a<=47 && b>=120 && b<=155)) goto invalid;
+        lat=(int)round(a*1e7);
+        lon=(int)round(b*1e7);
+    }
+    if (japan_at(lat,lon,2)) { buildings=true; return true; }
+    cz_ui_toast("No data here",1300);
+    return false;
+invalid:
+    cz_ui_toast("Invalid coordinates",1300);
+    return false;
+}
+
 /* The OS owns the status bar and fits the title around its indicators. */
 static void map_title(char *previous)
 {
@@ -478,10 +596,8 @@ static void map_title(char *previous)
     if (cz_map_region_active()) {
         snprintf(title,sizeof title,"Maps");
     } else {
-        const char *id=cz_map_pack_name(cz_map_pack_active());
-        const char *name=!id ? (cz_map_tokyo() ? "Tokyo" : "Port Azure") :
-                         !strcmp(id,"tokyo") || !strcmp(id,"tokyo-local") ? "Tokyo" :
-                         !strcmp(id,"sapporo") ? "Sapporo" : id;
+        const char *name=nav.mpp>8 && outside_pack() && cz_map_grid(cz_map_pack_active()) ? "Japan" :
+                         map_label(cz_map_pack_active(),false);
         int m=cz_map_mpp4(nav.mpp);
         char zoom[12];
         if (m<4) snprintf(zoom,sizeof zoom,"%s",m==1 ? "0.25" : "0.5");
@@ -507,7 +623,11 @@ static void maps_main(void *arg)
     buildings=available;
     hud=true;
     char previous_title[40]={0};
-    reset_view();
+    if (!available && cz_map_japan_available() &&
+        japan_at(cities[0].lat,cities[0].lon,2))
+        buildings=true;
+    else
+        reset_view();
     bool paused=cz_map_pack_active()>=0, guide=false;
     unsigned rate = 8;
     int backend = MAP_NEON;
@@ -569,11 +689,18 @@ wait_for_input:
         }
         if (key==CZ_KEY_A && !cz_map_region_active()) {
             int n=cz_map_pack_count();
-            if (!n) { cz_ui_toast("No SD packs installed",1200); continue; }
-            const char *names[32];
-            for (int i=0;i<n;i++) names[i]=cz_map_pack_name(i);
+            bool jp=cz_map_japan_available();
+            if (!n && !jp) { cz_ui_toast("No SD packs installed",1200); continue; }
+            const char *names[33];
+            for (int i=0;i<n;i++) names[i]=map_label(i,true);
+            if (jp) names[n]="Japan...";
             cz_ui_set_tick(timer=0);
-            int i=cz_ui_menu("Local maps",names,n,CZ_MAX(0,cz_map_pack_active()));
+            int initial=CZ_CLAMP(cz_map_pack_active(),0,n+jp-1);
+            int i=cz_ui_menu("Local maps",names,n+jp,initial);
+            if (jp && i==n) {
+                if (choose_japan()) paused=true;
+                continue;
+            }
             if (i>=0 && i!=cz_map_pack_active()) {
                 if (cz_map_switch_pack(i)) {
                     available=buildings=paused=true;
@@ -727,11 +854,15 @@ wait_for_input:
             nav.follow = false;
             nav.center = cz_map_pan(((key == CZ_KEY_RIGHT)-(key == CZ_KEY_LEFT))*32,
                                     ((key == CZ_KEY_UP)-(key == CZ_KEY_DOWN))*24);
-            if (nav.mpp<=8) nav.center=local_center(nav.center);
+            if (nav.mpp<=8) {
+                if (!outside_pack() || !japan_pan(nav.mpp))
+                    nav.center=local_center(nav.center);
+            }
             else {
-                /* Bound atlas travel to the vicinity of this pack. */
-                nav.center.east=CZ_CLAMP(nav.center.east,-600000,600000);
-                nav.center.north=CZ_CLAMP(nav.center.north,-600000,600000);
+                /* Keep the atlas within Japan's supported geographic range. */
+                int lat,lon;
+                if ((cz_map_grid(cz_map_pack_active()) || cz_map_tokyo()) &&
+                    !atlas_center(&lat,&lon)) nav.center=cz_map_view.center;
             }
             break;
         }
@@ -741,6 +872,7 @@ wait_for_input:
     cz_map_region_reset();
     if(receiving){cap_gnss_close();receiving=false;}
     cz_map_close_city();
+    cz_map_japan_close();
 #if defined(CZ_MAP_BENCH) && defined(CZ_V3D_STALL_BENCH)
     map_profile_busy = false;
 #endif

@@ -19,6 +19,11 @@ void sd_stream_retain(bool enabled);
 /* Snapshot only. A pending read is not resident. Does not pin or refresh LRU. */
 bool sd_stream_cached(u32 offset, u32 length);
 bool sd_stream_open(cz_file_t *file, u32 bytes, int mode);
+/* JPN1 addresses use a 64 MiB virtual span per neighbouring cell. */
+enum { MAP_CELL_BYTES = 64*1024*1024, MAP_CELLS = 9 };
+typedef struct { cz_file_t *file; u32 base, size; } sd_cell_t;
+bool sd_stream_cells(const sd_cell_t *cells, int mode);
+bool sd_stream_ram(const sd_cell_t *cells, u8 *const *payload);
 void sd_stream_close(void);
 void sd_stream_begin(void);
 /* Add actual ranges before hints where possible. At most 256 distinct

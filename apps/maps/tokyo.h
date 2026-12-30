@@ -10,6 +10,11 @@ bool cz_map_has_graph(void);
 bool cz_map_has_buildings(void);
 
 #include "nmea.h"
+bool cz_map_japan_available(void);
+bool cz_map_japan_contains(int lat, int lon);
+bool cz_map_japan_open(int lat, int lon, cz_map_point_t *point);
+void cz_map_japan_close(void);
+const char *cz_map_japan_area(void);
 int cz_map_pack_count(void);
 int cz_map_pack_active(void);
 const char *cz_map_pack_name(int i);

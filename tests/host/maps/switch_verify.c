@@ -17,6 +17,8 @@ bool cz_map_switch_pack(int i)
     current=i;
     return true;
 }
+bool cz_map_japan_open(int lat,int lon,cz_map_point_t *p)
+{ (void)lat; (void)lon; (void)p; return false; }
 bool cz_map_region_active(void) { return false; }
 void cz_ui_toast(const char *s,int t) { (void)s; (void)t; }
 bool cap_power_error(void) { return false; }
@@ -68,5 +70,13 @@ int main(void)
     sample=(cz_map_gnss_t){.lat_e7=356780000,.lon_e7=1397620000,.valid=true};
     assert(read_fix() && current==0 && live_position());
     assert(nav.center.east==-181 && nav.center.north==-355);
+    int lat,lon;
+    nav.center=(cz_map_point_t){0,820000};
+    assert(atlas_center(&lat,&lon) && lat>430000000 && lon==1397640000);
+    current=1;
+    nav.center=(cz_map_point_t){-81460,-110940};
+    assert(atlas_center(&lat,&lon) && lat==420686000 && lon==1403509000);
+    nav.center.north=2000000;
+    assert(!atlas_center(&lat,&lon));
     puts("Maps follow, pan, failed mount, loss and return passed");
 }

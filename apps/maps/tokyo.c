@@ -7,6 +7,7 @@
 #include "routing.h"
 #include <cz/vfs.h>
 #include <string.h>
+#include <math.h>
 #include <cz/ui.h>
 #include "buildings.h"
 #include "map_gl.h"
@@ -56,7 +57,7 @@ static bool load(layer_t *layer, const char *path, bool buildings)
 
 bool cz_map_has_buildings(void)
 {
-    return city_file ? stream_buildings : skyline.data != NULL;
+    return (city_file || jp_data[0]) ? stream_buildings : skyline.data != NULL;
 }
 
 static bool open_pack(int i)
@@ -72,6 +73,39 @@ static bool open_pack(int i)
     gpu_roads=true;
     load(&graph,cz_map_optional("graph.bin","/sd/maps/graph.bin"),false);
     return true;
+}
+
+/* Keep the previous catalogue entry until the replacement is readable. */
+bool cz_map_japan_open(int lat, int lon, cz_map_point_t *point)
+{
+    if (lat<190000000 || lat>470000000 || lon<1200000000 || lon>1550000000) return false;
+    unsigned x=lon/250000, y=lat/250000;
+    const u8 *r=jp_find(x,y);
+    if (!r) return false;
+    u32 count=r32(r+12), size=r32(r+16);
+    if (!count || count>65535 || !size || size>512u*1024*1024 || size%4096 ||
+        r32(r+4)>=64 || r32(r+8)>0x50000000u || (!jp_zip && r32(r+8)%4096)) return false;
+    city_pack_t candidate={.entries=count,.bytes=size,.revision=1,
+        .index_crc=r32(r+20),.bounds_crc=r32(r+24),
+        .grid={.lat_e7=(int)(y*250000+125000),.lon_e7=(int)(x*250000+125000),
+               .south=-1387,.north=1387}};
+    int half=(int)ceil(111320*cos(candidate.grid.lat_e7*(3.141592653589793/1800000000.0))/80);
+    candidate.grid.west=-half;
+    candidate.grid.east=half;
+    snprintf(candidate.id,sizeof candidate.id,"jp-%u-%u",x,y);
+    if (!cz_map_grid_project(&candidate.grid,lat,lon,point)) return false;
+    if (active==NATIONAL && !strcmp(candidate.id,pack->id)) return true;
+    int previous=active;
+    city_pack_t old=packs[NATIONAL];
+    u32 mask=jp_mask;
+    cz_map_close_city();
+    packs[NATIONAL]=candidate;
+    jp_mask=r32(r+28);
+    if (open_pack(NATIONAL)) return true;
+    packs[NATIONAL]=old;
+    jp_mask=mask;
+    if (previous<0 || !open_pack(previous)) cz_map_open_city();
+    return false;
 }
 
 bool cz_map_switch_pack(int i)
@@ -275,6 +309,11 @@ static void mark_unavailable(void)
         for (int y=43;y<155;y+=34)
             for (int x=28;x<320;x+=66) {
                 cz_map_point_t p=cz_map_pan(x-160,CZ_MAP_CY-y);
+                if (active==NATIONAL) {
+                    int a=(p.east>g->east)-(p.east<g->west);
+                    int b=(p.north>g->north)-(p.north<g->south);
+                    if (neighbours[jp_slot(a,b)].size) continue;
+                }
                 cz_map_point_t pad=cz_map_extent(22,5);
                 if (p.east+pad.east<g->west || p.east-pad.east>g->east ||
                     p.north+pad.north<g->south || p.north-pad.north>g->north)
@@ -292,7 +331,7 @@ static void mark_unavailable(void)
 
 void cz_map_city(bool buildings)
 {
-    if (city_file) {
+    if (city_file || jp_data[0]) {
         clear_map();
         if (!draw_stream(buildings)) {
             stream_failures++;

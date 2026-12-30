@@ -39,7 +39,7 @@ Use an OS that isolates GPIO15 receiver traffic from the shell.
 
 Roads and buildings use GL by default. **3** toggles buildings.
 The local map fills 320 × 158 pixels below the OS title and scale.
-**I/O** zoom from 0.25 to 2,000 m/px, using the offline atlas above 8 m/px.
+**I/O** zoom from 0.25 to 2,000 m/px, using the offline atlas above 8 m/px. With the national index installed, pan across Japan and zoom in at the destination.
 Select a search result with **S** and **Enter** to see its name and distance on the right.
 **B** lists bookmarks. Use A to add, D to delete and Enter to jump.
 **W** clears the pin. **Q/E** rotate by 15°, **0** resets
@@ -54,6 +54,9 @@ See [Tokyo hardware measurements](docs/modules/maps.md#rendering-benchmark).
 [PLATEAU buildings](docs/modules/maps-plateau.md) for a neighbourhood.
 In **MAP** mode, press **R** to set the walking start and **S** to search
 for a destination. **Y** manages saved places per pack ID.
+
+With a [national index](docs/modules/maps-japan.md) installed, press **A**,
+choose **Japan...** and select a city or enter latitude and longitude.
 
 To prepare the original regional overview, run the following command.
 

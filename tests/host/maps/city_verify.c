@@ -182,6 +182,49 @@ static void check_validation(void)
     sd_stream_close();
 }
 
+static void check_neighbours(void)
+{
+    struct cz_file files[2]={0};
+    sd_cell_t cells[MAP_CELLS]={
+        {files, 2*PAGE_SIZE, PAGE_SIZE},
+        {files+1, 5*PAGE_SIZE, PAGE_SIZE}
+    };
+    disk[2*PAGE_SIZE]=43;
+    disk[5*PAGE_SIZE]=67;
+    assert(sd_stream_cells(cells,SD_STREAM_SYNC));
+    sd_stream_begin();
+    assert(!sd_stream_need(PAGE_SIZE-1,2,false));
+    assert(!sd_stream_need(2*MAP_CELL_BYTES,1,false));
+    assert(sd_stream_need(0,1,false));
+    assert(sd_stream_need(MAP_CELL_BYTES,1,false));
+    assert(sd_stream_prepare());
+    assert(sd_stream_data(0,1)[0]==43);
+    assert(sd_stream_data(MAP_CELL_BYTES,1)[0]==67);
+    assert(!sd_stream_cached(2*MAP_CELL_BYTES,1));
+    sd_stream_close();
+
+    u8 *ram[MAP_CELLS]={disk+2*PAGE_SIZE,disk+5*PAGE_SIZE};
+    cells[0].file=cells[1].file=NULL;
+    assert(sd_stream_ram(cells,ram));
+    sd_stream_begin();
+    assert(!sd_stream_need(PAGE_SIZE-1,2,false));
+    assert(!sd_stream_need(2*MAP_CELL_BYTES,1,false));
+    assert(sd_stream_need(MAP_CELL_BYTES,1,false));
+    assert(sd_stream_prepare());
+    assert(sd_stream_data(MAP_CELL_BYTES,1)==ram[1]);
+    assert(sd_stream_data(PAGE_SIZE,1)==NULL);
+    u64 rev=sd_stream_revision(MAP_CELL_BYTES,1);
+    assert(rev);
+    sd_stream_close();
+    assert(!sd_stream_data(MAP_CELL_BYTES,1));
+    assert(sd_stream_ram(cells,ram));
+    sd_stream_begin();
+    assert(sd_stream_need(MAP_CELL_BYTES,1,false));
+    assert(sd_stream_prepare());
+    assert(sd_stream_revision(MAP_CELL_BYTES,1)!=rev);
+    sd_stream_close();
+}
+
 int main(void)
 {
     pack = &packs[0];
@@ -189,6 +232,7 @@ int main(void)
     check_order(67);
     check_order(65535);
     check_validation();
+    check_neighbours();
     puts("Maps stable building order and page validation lifetime passed");
     return 0;
 }

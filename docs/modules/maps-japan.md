@@ -51,3 +51,40 @@ the detail and footprint levels and checks the SD page budget. For dense
 cells use --max-buildings N to limit the set explicitly. The current app
 accepts 32 installed packs at once. A road-only pack can be installed
 directly. Keep generated data outside Git.
+
+## National SD index
+
+On the PC run the following commands with the original japan-*.zip
+artifacts from one Actions run. The first pass reports incomplete sources.
+
+```sh
+python3 -B tools/maps/japan_sd.py ARCHIVES INTERMEDIATE
+python3 -B tools/maps/japan_zip.py INTERMEDIATE ZIP_SD
+```
+
+Install only ZIP_SD (japan.idx and g000.zip through g063.zip for Japan)
+in /sd/maps/japan/. Stage updates with Maps closed. Keep the original
+archives, their licenses, reports and the intermediate files on the PC.
+Retain attribution and license notices with any distribution. Local search,
+routing and overview files are separate. Without local packs Maps opens
+Tokyo Station from the national index.
+
+JPZ1 uses the JPN1 row layout below. The offset points to a ZIP local header.
+The CRC and compressed length replace the two metadata checksums. Each
+member named XXXX-YYYY uses DEFLATE with no extra fields or data descriptor.
+It contains the index, bounds and geometry without inter-section padding.
+The CardputerOS build uses net/tls/inflate.h to decode the current cell and
+its neighbours into RAM, checking size and CRC before rendering. Geometry
+is capped at 16 MiB per cell and 80 MiB total plus metadata and scratch.
+No extracted files are written. A standalone SDK without the OS inflater
+can load only the uncompressed format.
+
+JPN1 uses a 16-byte little-endian header (magic, row count, row size, CRC32
+of all rows). Each 32-byte row sorted by y then x stores u16 x and y, then
+u32 shard, byte offset, entry count, payload bytes, index CRC32, bounds CRC32
+and a mask of the contributing road regions. Each 4 KiB aligned cell has
+32-byte CMP1 index entries, 6-byte bounds per entry, padding to a page and
+page-aligned geometry. Layer 7 uses level 255 for a single shared B3D2 copy.
+The renderer loads a cell and nearby borders, reading geometry by page.
+Buildings beyond the neighbour margin or the per-view cache budget can drop
+out at wider zooms. A missing or unreadable neighbour can show No Data.

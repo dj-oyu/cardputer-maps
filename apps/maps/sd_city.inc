@@ -35,11 +35,32 @@ static bool read_exact_file(const char *path, u8 *p, unsigned n) {
 
 #include "pack.inc"
 
+static sd_cell_t neighbours[MAP_CELLS];
+static u8 *jp_data[MAP_CELLS];
+static unsigned jp_ram;
+#include "zip_cell.inc"
+static int shift_x[MAP_CELLS],shift_y[MAP_CELLS];
+static int jp_slot(int x,int y)
+{
+    if (!x && !y) return 0;
+    int s=(y+1)*3+x+1;
+    return s<4 ? s+1 : s;
+}
+
 static void close_stream(void) {
+    if (jp_data[0]) sd_stream_close();
+    for (int i=0;i<MAP_CELLS;i++) {
+        cz_free(jp_data[i]);
+        jp_data[i]=NULL;
+    }
+    jp_ram=0;
     if (city_file) {
         sd_stream_close();
         cz_close(city_file);
     }
+    for (int i=1;i<MAP_CELLS;i++)
+        if (neighbours[i].file) cz_close(neighbours[i].file);
+    memset(neighbours,0,sizeof neighbours);
     cz_free(validated);
     validated = NULL;
     cz_free(idx);
@@ -57,7 +78,98 @@ static void init_crc(void) {
 
 }
 
+/* Append the visible border of a neighbour to the central cell. Offsets
+ * stay relative to the source file until the cache actually needs a page. */
+static bool append_cell(const u8 *r, int dx, int dy, unsigned *used)
+{
+    if (!r) return false;
+    unsigned n=r32(r+12), bytes=r32(r+16), pos=r32(r+8);
+    if (!n || n>65535 || !bytes || bytes>MAP_CELL_BYTES || bytes%4096 ||
+        r32(r+4)>=64 || pos>0x50000000u || (!jp_zip && pos%4096)) return false;
+    int slot=jp_slot(dx,dy);
+    int sx=(int)round(dx*2783*cos(pack->grid.lat_e7*(3.141592653589793/1800000000.0))*8);
+    int sy=dy*22188;
+    char path[64];
+    snprintf(path,sizeof path,"/sd/maps/japan/g%03u.%s",r32(r+4),jp_zip ? "zip" : "bin");
+    cz_file_t *file;
+    if (cz_open(path,CZ_O_RDONLY,&file)<0) return false;
+    unsigned base=pos+((38*n+4095u)&~4095u), start=*used;
+    u8 *tmp=cz_malloc(38*n);
+    u8 *payload=NULL;
+    if (!tmp || cz_fsize(file)>0x7fffffff) goto fail;
+    if (jp_zip) {
+        if (bytes>16u*1024*1024 || bytes>80u*1024*1024-jp_ram) goto fail;
+        payload=cz_malloc(bytes);
+        if (!payload || !zip_cell(file,r,tmp,payload)) goto fail;
+        cz_close(file);
+        file=NULL;
+        base=0;
+    } else if (base+bytes>cz_fsize(file) ||
+        cz_seek(file,pos,CZ_SEEK_SET)!=pos || cz_read(file,tmp,38*n)!=38*n ||
+        crc(tmp,32*n)!=r32(r+20) || crc(tmp+32*n,6*n)!=r32(r+24)) goto fail;
+    for (unsigned i=0;i<n;i++) {
+        u8 *q=tmp+32*i, *b=tmp+32*n+6*i;
+        u32 size=r32(q+24),off=r32(q+20);
+        if (!size || size>32768 || size>bytes || off>bytes-size ||
+            (q[8]!=1 && q[8]!=7) || (q[8]==7 ? q[9]!=255 : q[9]>3)) goto fail;
+        for (int a=0;a<2;a++)
+            if ((i32)r32(q+a*4)<-9 || (i32)r32(q+a*4)>9) goto fail;
+        if (q[8]==7 && slot) {
+            int x=(i16)r16(b)+sx/8,y=(i16)r16(b+2)+sy/8;
+            int pad=520+r16(b+4);
+            if (x<pack->grid.west-pad || x>pack->grid.east+pad ||
+                y<pack->grid.south-pad || y>pack->grid.north+pad) continue;
+            if (x < -32768 || x>32767 || y < -32768 || y>32767) goto fail;
+            i16 xy[2]={(i16)x,(i16)y};
+            memcpy(b,xy,4);
+        }
+        if (*used>=65535) goto fail;
+        q[11]=(u8)slot;
+        off+=slot*MAP_CELL_BYTES;
+        memcpy(q+20,&off,4);
+        memcpy(idx+32*(*used),q,32);
+        memcpy(chunk_bounds+6*(*used),b,6);
+        ++*used;
+    }
+    neighbours[slot]=(sd_cell_t){file,base,bytes};
+    jp_data[slot]=payload;
+    if (payload) jp_ram+=bytes;
+    shift_x[slot]=sx;
+    shift_y[slot]=sy;
+    cz_free(tmp);
+    return true;
+fail:
+    *used=start;
+    cz_free(tmp);
+    cz_free(payload);
+    if (file) cz_close(file);
+    return false;
+}
+
 static bool mount_stream(void) {
+    if (pack==&packs[NATIONAL]) {
+        unsigned x=pack->grid.lon_e7/250000,y=pack->grid.lat_e7/250000,n=0;
+        idx=cz_malloc(44u*65535);
+        if (!idx) return false;
+        chunk_bounds=idx+32u*65535;
+        if (!append_cell(jp_find(x,y),0,0,&n)) goto bad;
+        city_file=neighbours[0].file;
+        for (int dy=-1;dy<=1;dy++) for (int dx=-1;dx<=1;dx++)
+            if (dx || dy) append_cell(jp_find(x+dx,y+dy),dx,dy,&n);
+        pack->entries=n;
+        selected=(bool *)(idx+38u*65535);
+        draw_passes=idx+39u*65535;
+        building_order=(u16 *)(void *)(idx+40u*65535);
+        validated=cz_calloc(n,sizeof(*validated));
+        stream_buildings=false;
+        for (unsigned i=0;i<n;i++) if (idx[32*i+8]==7) stream_buildings=true;
+        if (jp_zip) {
+            if (!sd_stream_ram(neighbours,jp_data)) goto bad;
+        } else if (!sd_stream_cells(neighbours,stream_mode)) goto bad;
+        have_previous=false;
+        stream_failures=0;
+        return true;
+    }
     unsigned bytes=pack->bytes;
     stream_buildings=false;
     idx=cz_malloc(44u * pack->entries);
@@ -84,14 +196,8 @@ static bool mount_stream(void) {
             if (delta < -300000 || delta > 300000) goto bad;
         }
     }
-    cz_file_t *f;
-    if (cz_open(pack_path("d0000.bin"), CZ_O_RDONLY, &f) < 0)
-        goto bad;
-    if (cz_fsize(f) != bytes || !sd_stream_open(f, bytes, stream_mode)) {
-        cz_close(f);
-        goto bad;
-    }
-    city_file = f;
+    if (cz_open(pack_path("d0000.bin"),CZ_O_RDONLY,&city_file)<0) goto bad;
+    if (!sd_stream_open(city_file,bytes,stream_mode)) goto bad;
     have_previous = false;
     stream_failures = 0;
     return true;
@@ -103,7 +209,8 @@ static int chunk_origin(const u8 *q, int a) {
     int v = 0;
     for (int k = 0; k < 4; k++)
         v |= ((q[10] >> (2 * k + a)) & 1) << k;
-    return (int)r32(q + a * 4) * 32768 + v * 2048 - (a ? pack->y : pack->x);
+    return (int)r32(q + a * 4) * 32768 + v * 2048 - (a ? pack->y : pack->x) +
+           (active==NATIONAL ? (a ? shift_y[q[11]] : shift_x[q[11]]) : 0);
 }
 
 static bool in_view(unsigned i, bool city, cz_map_point_t c, cz_map_point_t d) {
@@ -149,6 +256,9 @@ static bool reuse_detail(bool city, cz_map_point_t c, cz_map_point_t d) {
     return have_detail && normal_miss;
 }
 
+/* JPN1 stores each full building once. Reduce only the visible radius if
+ * the pinned pages for that view exceed the available cache. */
+static int building_radius;
 static bool select_tiles(bool city, cz_map_point_t c, bool speculative) {
     cz_map_point_t d = cz_map_extent(168, CZ_MAP_HALF_H + 8);
     int lod = force_detail           ? 0
@@ -171,6 +281,12 @@ static bool select_tiles(bool city, cz_map_point_t c, bool speculative) {
             continue;
         if (!in_view(i, city, c, d))
             continue;
+        if (q[8]==7 && building_radius) {
+            int x=(i16)r16(chunk_bounds+6*i)-c.east;
+            int y=(i16)r16(chunk_bounds+6*i+2)-c.north;
+            if (x < -building_radius || x > building_radius ||
+                y < -building_radius || y > building_radius) continue;
+        }
         if (speculative && selected[i])
             continue;
         if (!sd_stream_need(r32(q + 20), r32(q + 24), speculative))
@@ -271,8 +387,16 @@ static bool prepare_view(bool city) {
     visible_chunks = building_triangles = dma_seen = triple_seen = lod_reused = 0;
     sd_stream_begin();
     cz_map_point_t c = cz_map_view.center;
-    if (!select_tiles(city, c, false))
-        return false;
+    building_radius=0;
+    if (!select_tiles(city,c,false)) {
+        if (active!=NATIONAL || !city) return false;
+        for (building_radius=640;;building_radius/=2) {
+            sd_stream_begin();
+            visible_chunks=0;
+            if (select_tiles(building_radius!=0,c,false)) break;
+            if (!building_radius) return false;
+        }
+    }
     if (stream_mode && have_previous && previous_view.mpp == cz_map_view.mpp &&
         previous_view.sine == cz_map_view.sine && previous_view.cosine == cz_map_view.cosine) {
         int dx = c.east - previous_view.center.east, dy = c.north - previous_view.center.north;
@@ -428,6 +552,10 @@ static bool draw_stream(bool city) {
                 if (pass == 7) {
                     unsigned before = building_triangles;
                     int vx = (int)r32(a + 8) - pack->x, vy = (int)r32(a + 12) - pack->y;
+                    if (active==NATIONAL) {
+                        vx+=shift_x[q[11]];
+                        vy+=shift_y[q[11]];
+                    }
                     unsigned nv = r16(a + 16), nt = r16(a + 18);
                     if (nv > 2048)
                         return false;

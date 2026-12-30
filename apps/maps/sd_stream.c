@@ -31,6 +31,9 @@ static u64 last_revision;
 static struct {
     cz_file_t *file;
     u32 size;
+    const sd_cell_t *cells;
+    u8 *const *ram;
+    u64 ram_revision;
     int mode;
     void *storage[SLOTS/BANK];
     unsigned capacity;
@@ -160,7 +163,8 @@ static bool fill(const plan_t *p, bool hint, bool partial)
         if (hint && s.cancel) break;
         unsigned n = 1;
         u32 first = misses.page[i];
-        while (n < RUN && i+n < misses.count && misses.page[i+n] == first+n) ++n;
+        while (n < RUN && i+n < misses.count && misses.page[i+n] == first+n &&
+               (!s.cells || (first+n)%(MAP_CELL_BYTES/PAGE))) ++n;
         unsigned start = destination(first, &n);
         if (!n) return hint;
         for (unsigned j = start; j < start+n; ++j) {
@@ -173,8 +177,14 @@ static bool fill(const plan_t *p, bool hint, bool partial)
         }
         u32 offset = first*PAGE, length = n*PAGE;
         u64 begin = cz_time_us();
-        bool ok = cz_seek(s.file, offset, CZ_SEEK_SET) == offset &&
-                  cz_read(s.file, slot_ptr(start), length) == length;
+        cz_file_t *file=s.file;
+        if (s.cells) {
+            const sd_cell_t *cell=&s.cells[offset/MAP_CELL_BYTES];
+            file=cell->file;
+            offset=cell->base+offset%MAP_CELL_BYTES;
+        }
+        bool ok = file && cz_seek(file, offset, CZ_SEEK_SET) == offset &&
+                  cz_read(file, slot_ptr(start), length) == length;
         u32 elapsed = (u32)(cz_time_us() - begin);
         ++s.stats.reads;
         s.stats.bytes += length;
@@ -238,7 +248,7 @@ void sd_stream_close(void)
 
 bool sd_stream_open(cz_file_t *file, u32 bytes, int mode)
 {
-    if (s.file || !file || !bytes || bytes % PAGE || mode < 0 || mode > SD_STREAM_ASYNC ||
+    if (s.file || s.ram || !file || !bytes || bytes % PAGE || mode < 0 || mode > SD_STREAM_ASYNC ||
         cz_fsize(file) != bytes) return false;
     if (!add_bank()) return false;
     s.size = bytes;
@@ -256,6 +266,25 @@ bool sd_stream_open(cz_file_t *file, u32 bytes, int mode)
     return true;
 }
 
+bool sd_stream_cells(const sd_cell_t *cells, int mode)
+{
+    if (!cells || !cells[0].file || cz_fsize(cells[0].file)>0x7fffffff ||
+        !sd_stream_open(cells[0].file,(u32)cz_fsize(cells[0].file),mode)) return false;
+    s.cells=cells;
+    s.size=MAP_CELLS*MAP_CELL_BYTES;
+    return true;
+}
+
+bool sd_stream_ram(const sd_cell_t *cells, u8 *const *payload)
+{
+    if (s.file || s.ram || !cells || !payload || !payload[0]) return false;
+    s.cells=cells;
+    s.ram=payload;
+    s.ram_revision=++last_revision;
+    s.size=MAP_CELLS*MAP_CELL_BYTES;
+    return true;
+}
+
 void sd_stream_begin(void)
 {
     /* Build the new plan while the previous speculative read finishes. */
@@ -265,12 +294,17 @@ void sd_stream_begin(void)
 
 static bool valid(u32 offset, u32 length)
 {
-    return s.file && length && offset < s.size && length <= s.size-offset;
+    if ((!s.file && !s.ram) || !length || offset>=s.size || length>s.size-offset) return false;
+    if (!s.cells) return true;
+    const sd_cell_t *cell=&s.cells[offset/MAP_CELL_BYTES];
+    u32 local=offset%MAP_CELL_BYTES;
+    return (s.ram ? s.ram[offset/MAP_CELL_BYTES]!=NULL : cell->file!=NULL) && local<cell->size && length<=cell->size-local;
 }
 
 bool sd_stream_cached(u32 offset, u32 length)
 {
     if (!valid(offset, length)) return false;
+    if (s.ram) return true;
     u32 end = (offset + length - 1)/PAGE;
     if (end - offset/PAGE >= SLOTS) return false;
     for (u32 i = offset/PAGE; i <= end; ++i)
@@ -281,6 +315,7 @@ bool sd_stream_cached(u32 offset, u32 length)
 bool sd_stream_need(u32 offset, u32 length, bool speculative)
 {
     if (!valid(offset, length) || s.ready) return false;
+    if (s.ram) return true;
     if (speculative && s.mode == SD_STREAM_NONE) return true;
     u32 end = (offset + length - 1)/PAGE;
     for (u32 i = offset/PAGE; i <= end; ++i) {
@@ -295,7 +330,9 @@ bool sd_stream_need(u32 offset, u32 length, bool speculative)
 
 static bool prepare(bool partial)
 {
-    if (!s.file || s.failed || s.ready) return false;
+    if (s.failed || s.ready) return false;
+    if (s.ram) { s.ready=true; return true; }
+    if (!s.file) return false;
     /* Cancel unissued hints. A DMA already in flight owns its destination
      * until completion. It remains useful if demand catches up with it. */
     s.cancel = true;
@@ -327,6 +364,7 @@ bool sd_stream_prepare_partial(void) { return prepare(true); }
 static inline u64 resolve_range(u32 offset, u32 length, int *slots)
 {
     if (!s.ready || !valid(offset, length) || length > RUN*PAGE) return 0;
+    if (s.ram) return s.ram_revision;
     unsigned first = offset/PAGE, end = (offset+length-1)/PAGE;
     u64 revision = 0;
     for (unsigned i = first; i <= end; ++i) {
@@ -348,6 +386,7 @@ const u8 *sd_stream_data(u32 offset, u32 length)
     int slots[RUN+1] = {0};
     u64 revision = resolve_range(offset, length, slots);
     if (!revision) return NULL;
+    if (s.ram) return s.ram[offset/MAP_CELL_BYTES] + offset%MAP_CELL_BYTES;
     unsigned first = offset/PAGE, end = (offset+length-1)/PAGE;
     bool contiguous = true;
     for (unsigned i = 1; i <= end-first; ++i)

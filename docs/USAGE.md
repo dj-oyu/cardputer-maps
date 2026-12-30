@@ -8,6 +8,11 @@ buildings where available. Arrows pan, **I/O** zoom and **Enter** follows
 your position again. The local map fills the 320 × 158 area below the OS
 status bar. The title shows the pack and metres per pixel. The UI is in English.
 
+* **A** opens the local map list. Choose **Japan...** for the
+  [national index](modules/maps-japan.md). Select one of eleven cities or
+  enter latitude followed by longitude in decimal degrees, e.g. `35.6812 139.7671`.
+  The title uses a city or region name. Unpin a destination before panning
+  across cell boundaries. National geometry has no address or routing database.
 * **I/O** select 0.25, 0.5, 1, 2, 4 or 8 m/px in a local map. At maximum
   magnification, a north-up arrow step moves 8 m horizontally or 6 m vertically.
 * **Tab** hides or restores the HUD. The route, pins, position, attribution
@@ -16,8 +21,10 @@ status bar. The title shows the pack and metres per pixel. The UI is in English.
 * Keep pressing **O** beyond 8 m/px for 16, 32, 64, 128, 250, 500, 1,000
   and 2,000 m/px. At 500 m/px the screen spans 160 km. Install regional
   files or japan.bin under /sd/maps/jp. **No atlas** indicates unavailable
-  coverage. The teal outline marks the active detail pack. Pan back inside
-  it or press **Enter** to return to your position, then **I** to zoom in.
+  coverage. The teal outline marks the active detail pack. With a national
+  index installed, pan beyond it and press **I** to zoom into the new area.
+  **No detail** means the centre has no indexed cell. Clear a local pin with
+  **W** before switching cells. **Enter** returns to your position.
   The atlas uses generalized shapes and labels. **S** still searches the
   active local pack. **A** changes the pack.
 * **S** then **Enter** with an empty query lists nearby places. Select a
