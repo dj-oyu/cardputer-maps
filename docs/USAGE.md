@@ -11,8 +11,7 @@ status bar. The title shows the pack and metres per pixel. The UI is in English.
 * **A** opens the local map list. Choose **Japan...** for the
   [national index](modules/maps-japan.md). Select one of eleven cities or
   enter latitude followed by longitude in decimal degrees, e.g. `35.6812 139.7671`.
-  The title uses a city or region name. Unpin a destination before panning
-  across cell boundaries. National geometry has no address or routing database.
+  The title uses a city or region name. Walking, search and address data are separate from geometry.
 * **I/O** select 0.25, 0.5, 1, 2, 4 or 8 m/px in a local map. At maximum
   magnification, a north-up arrow step moves 8 m horizontally or 6 m vertically.
 * **Tab** hides or restores the HUD. The route, pins, position, attribution
@@ -31,8 +30,7 @@ status bar. The title shows the pack and metres per pixel. The UI is in English.
   result with **Enter**. The right pane identifies the pin and shows its
   straight-line distance from the start, simulated position or GPS fix.
   **Tab** hides the pane with the HUD. **W** clears the pin and route.
-* **A** in the local view selects an installed city pack. A change resets
-  the view and pin. **PLAN** marks offline browsing of a local pack. **SIM** means the
+* **A** in the local view selects an installed city pack. The view resets and Maps carries the pin across when covered. **PLAN** marks offline browsing of a local pack. **SIM** means the
   virtual receiver is active. The Tokyo simulation walks towards Kokyo Gaien.
 * **G** in a city pack or the Tokyo preview toggles the EXT 5V output. Open **H** to see the
   current output setting and GPS state together. **G** also works there.
@@ -48,8 +46,7 @@ status bar. The title shows the pack and metres per pixel. The UI is in English.
   the map centre. A route from your current position requires a fix.
 * With GPS on, select a walking destination and press **Enter** to follow
   your position after viewing the overview. Manual panning pauses centring.
-  The national map carries your pin and route across cells. Clear the pin
-  before changing between separate local packs.
+  The national map carries your pin and route across cells. Use **K → Return to destination** when browsing a different pack.
   Within 20 m of the route, Maps updates the remaining walk. More than 30 m
   away for three successive readings triggers a new search. A lost fix or
   HDOP above 5 resets that count. Failed searches retry after 10 seconds.
@@ -144,10 +141,46 @@ In Japan planning mode, clear an old pin with **W**, place the crosshair at
 your start and press **R**. Zoom out with **O**, pan to your destination and
 press **W** to plan a walk. Use **L** to inspect turns. Select a turn to see
 the detail map there. A saved bookmark within range can also be selected
-after setting the start. **Walk limit** means the bounded search or output
-limit was reached. Try a closer destination. The app supports city walks
-across cells, not intercity navigation. Check **Gaps** and station access.
+after setting the start. Check **Gaps** and station access.
+
+For longer walks in Japan, set the start with **R**, then choose a
+destination with **K → Search Japan** or pan at atlas scale and press
+**W**. [Long walks](modules/maps-japan.md#streaming-walks-beyond-the-cached-corridor)
+use the same walking data. **Walk limit** means the search exceeded its
+budget. **No path** can indicate disconnected data. Neither message proves
+that the destination cannot be reached on foot.
 
 The [paged SD layout](modules/maps-japan.md#jwa3-on-sd) can be generated
 from an existing national walking package. The same controls and bookmarks
 work with both layouts.
+
+
+## Map tools and privacy
+
+Press **K** in a local or national map, including the empty SD screen.
+
+* **Check map data** checks installed indexes and file references. Check all
+  compressed payloads on the [PC](modules/maps-japan.md) before ejecting the card.
+* **Search Japan** uses the [optional search index](modules/maps-search.md).
+  Try とうきょうえき or 札幌駅. Address results require actual address entries.
+* **Save view on exit** defaults to on. Closing Maps normally stores the last
+  map, centre, scale, orientation, HUD, buildings, planned start and destination
+  under /sd/maps/view.dat. The view may reveal your location. One previous
+  copy (.bak) can recover from corruption. The app rebuilds paths from the
+  installed graph. A saved view never turns on the receiver. Disable saving
+  and confirm to remove both views and any temporary file.
+* **Return to destination** recalls a pin left on another map. Setting
+  a new pin replaces the old destination.
+* **Record GPS to SD** requires reception enabled with **G** and explicit
+  confirmation. This overwrites /sd/maps/walk.log, a private file with
+  coordinates and movement data. **K** stops recording. The maximum is
+  86,400 samples of 40 bytes each. Menus and suspended operation can skip
+  ticks. With reception off, **Replay GPS from SD** reads one sample per
+  second, including lost fixes. **G** during replay stops playback.
+  Use **Delete GPS log** when finished. Treat the card as private.
+* **J** toggles [spoken Japanese walking cues](modules/maps-guidance.md).
+  For an outdoor check, wait for a valid fix, set a destination, press
+  Enter and walk a known route. Check the raw position against landmarks,
+  verify that loss suppresses cues, and compare the recorded replay.
+  Voice cues stay off during replay. Never assume that a gap crosses
+  a road, connects two floors or permits entry.

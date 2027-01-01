@@ -2,6 +2,7 @@
  * cc -std=gnu11 -Iinclude -Iapps/maps tests/host/maps/jp_long_verify.c -lm -lz -o build/long
  * build/long build/region60/full   # combined Kanto + Hokkaido JWA2 directory */
 #include <assert.h>
+#include <stddef.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,9 +15,33 @@
 static const char *root;
 static unsigned opened, decoded, index_bytes, shard_bytes;
 struct cz_file { FILE *f; bool index; };
-void *cz_malloc(size_t n) { return malloc(n); }
-void *cz_calloc(size_t n,size_t width) { return calloc(n,width); }
-void cz_free(void *p) { free(p); }
+/* Count requested heap bytes, excluding zlib, libc and allocator metadata. */
+static size_t live_bytes, peak_bytes;
+void *cz_malloc(size_t n)
+{
+    max_align_t *base=malloc(sizeof(*base)+n);
+    if (!base) return NULL;
+    memcpy(base,&n,sizeof n);
+    live_bytes+=n;
+    if (live_bytes>peak_bytes) peak_bytes=live_bytes;
+    return base+1;
+}
+void *cz_calloc(size_t n,size_t width)
+{
+    void *p=cz_malloc(n*width);
+    if (p) memset(p,0,n*width);
+    return p;
+}
+void cz_free(void *p)
+{
+    if (!p) return;
+    max_align_t *base=(max_align_t *)p-1;
+    size_t n;
+    memcpy(&n,base,sizeof n);
+    assert(live_bytes>=n);
+    live_bytes-=n;
+    free(base);
+}
 void cz_yield(void) {}
 u64 cz_time_us(void) { return 0; }
 void cz_jp_walk_reset(void) {}
@@ -141,8 +166,41 @@ static void projections(void)
     assert(jp_astar(&graph,&(jp_queue_t){.visit=work},a,c,path,3,&m)==-CZ_ENOENT);
 }
 
+/* Approximate station test points, same cell centre as the device. */
+static void range_test(void)
+{
+    const struct {const char *name; double lat,lon;} ends[]={
+        {"Shinjuku",35.6896,139.7006},{"Yokohama",35.4662,139.622},
+        {"Odawara",35.2564,139.155},{"Shizuoka",34.9717,138.389},
+        {"Osaka",34.7025,135.4959},{"Utsunomiya",36.559,139.898},
+        {"Takasaki",36.322,139.012},{"Mito",36.371,140.477}};
+    cz_map_point_t path[4096], from={416,-699};
+    for (unsigned k=0;k<sizeof ends/sizeof *ends;k++) {
+        cz_map_point_t to={round((ends[k].lon-139.7625)*111320*cos(35.6875*M_PI/180)),
+                           round((ends[k].lat-35.6875)*110940)};
+        cz_jp_close();
+        assert(!live_bytes);
+        peak_bytes=0;
+        opened=index_bytes=shard_bytes=decoded=0;
+        int m=0,n=cz_jp_long(356812000,1397671000,from,to,path,4096,&m);
+        printf("%s result=%d m=%d direct=%.0f decodes=%u index=%u graph=%u peak=%zu gaps=%.1f/%.1f\n",
+               ends[k].name,n,m,dist(from,to),decoded,index_bytes,shard_bytes,peak_bytes,
+               n>0?dist(from,path[0]):-1,n>0?dist(to,path[n-1]):-1);
+        assert(n!=-CZ_ENODEV);
+        assert(decoded<=220);
+        if (n>0) {
+            assert(n>=2 && n<=4096 && m>0);
+            assert(dist(from,path[0])<127 && dist(to,path[n-1])<127);
+        } else assert(!m);
+        fflush(stdout);
+    }
+    cz_jp_close();
+    assert(!live_bytes);
+}
+
 int main(int argc,char **argv)
 {
+    if (argc==3 && !strcmp(argv[2],"bench")) {root=argv[1];range_test();return 0;}
     assert(argc==2);
     projections();
     root=argv[1];
@@ -153,4 +211,5 @@ int main(int argc,char **argv)
     verify(430687000,1413508000,sapporo,(cz_map_point_t){8947,-2630});
     cz_jp_close();
     assert(!jp_source_count && !jp_cached.arcs && !jp_cached.v);
+    return 0;
 }

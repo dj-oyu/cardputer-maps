@@ -402,20 +402,25 @@ static int jp_prepare(const jp_source_t *sources,int count)
     return rc;
 }
 
+#include "jp_far.inc"
+
 int cz_jp_long(int lat_e7,int lon_e7,cz_map_point_t from,cz_map_point_t to,
                cz_map_point_t *path,int cap,int *metres)
 {
     if (!metres || !path || cap<1) return -CZ_EINVAL;
     *metres=0;
-    if (from.east < -20000 || from.east>20000 || from.north < -20000 || from.north>20000 ||
-        to.east < -20000 || to.east>20000 || to.north < -20000 || to.north>20000)
-        return -CZ_ENOSPC;
     if (!walk_select(lat_e7,lon_e7) || !walk_split) return -CZ_ENODEV;
+    if (fabs((double)from.east)>CZ_JP_ROUTE_EXTENT || fabs((double)from.north)>CZ_JP_ROUTE_EXTENT ||
+        fabs((double)to.east)>CZ_JP_ROUTE_EXTENT || fabs((double)to.north)>CZ_JP_ROUTE_EXTENT) return -CZ_ENOSPC;
+    if (fabs((double)from.east)>20000 || fabs((double)from.north)>20000 ||
+        fabs((double)to.east)>20000 || fabs((double)to.north)>20000)
+        return jp_far(from,to,path,cap,metres);
     jp_source_t sources[JP_LONG_CELLS];
     int rc=-CZ_ENOENT;
     for (int pass=0;pass<2;pass++) {
         int n=jp_strip(sources,from,to,pass?2100:750);
         rc=jp_prepare(sources,n);
+        if (rc==-CZ_ENOSPC && cap>=4096) return jp_far(from,to,path,cap,metres);
         if (rc) break;
         jp_queue_t q={.visit=cz_malloc(jp_cached.count*sizeof *q.visit)};
         if (!q.visit) { jp_long_reset(); return -CZ_ENOMEM; }

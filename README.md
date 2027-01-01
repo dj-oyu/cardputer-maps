@@ -78,3 +78,11 @@ of Git. Software is [MIT](LICENSE). Map data has separate terms.
 Install the [optional navigation files](docs/modules/maps-japan.md#nearby-search-and-walking) to search for facilities and plan short walks across neighboring national map cells. Coverage depends on the installed extracts. Use **S** for search and **L** for directions.
 
 Japan navigation supports longer city walks across cells. Use **R** to set the start, **O** to zoom out, pan and press **W** at the destination. See [walking across map cells](docs/USAGE.md#walking-across-map-cells).
+
+## Navigation tools
+
+Press **K** for map diagnostics, nationwide search, GPS recording and replay,
+resume settings and return to destination. **J** enables Japanese walking
+cues on systems with speech models. [Usage and privacy](docs/USAGE.md#map-tools-and-privacy)
+covers the saved view and private recordings. See [search](docs/modules/maps-search.md)
+and [SD installation](docs/modules/maps-japan.md).

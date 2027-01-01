@@ -66,6 +66,8 @@ int main(void)
     assert(FIND("キタ かふぇ")==1 && hits[0].point.east==-3);
     assert(FIND("駅 トウキョウ")==1 && hits[0].point.north==1);
     assert(FIND("shop コンビニ")==1 && hits[0].point.north==2);
+    assert(FIND("とうきょうえき")==1);
+    assert(FIND("Ｎｏｒｔｈ　カフェ")==1);
     assert(FIND("absent")==0);
     assert(cz_jp_find(&cell,from,"cafe",hits,1)==1 && hits[0].point.east==-3);
 

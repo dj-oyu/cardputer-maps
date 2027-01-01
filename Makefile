@@ -27,3 +27,4 @@ test:
 	python3 -B tools/maps/test_walk2.py
 	python3 -B tools/maps/test_walk_merge.py
 	python3 -B tools/maps/test_walk_layout.py
+	python3 -B tools/maps/test_sd_install.py

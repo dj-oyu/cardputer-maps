@@ -65,10 +65,17 @@ static bool open_pack(int i)
 {
     pack=&packs[i];
     if (!mount_stream()) return false;
+    pack->checked=pack->valid=0;
     if (pack->trip_size && (!tokyo_origin() || !load(&streets,pack_path("trip.bin"),false) ||
         streets.size!=pack->trip_size || crc(streets.data,streets.size)!=pack->trip_crc)) {
-        cz_map_close_city();
-        return false;
+        if (pack->version!=2) {
+            cz_map_close_city();
+            return false;
+        }
+        cz_free(streets.data);
+        streets=(layer_t){0};
+        cz_map_default();
+        cz_ui_toast("Trip unavailable",1500);
     }
     active=i;
     gpu_roads=true;
@@ -610,3 +617,5 @@ done:
 }
 CZ_SHELL_CMD(mapbench,"mapbench gl [city|stages|plain|sample|still|serial|stream]",mapbench);
 #endif
+
+#include "sd_diagnose.inc"

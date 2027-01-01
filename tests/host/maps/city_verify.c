@@ -66,7 +66,25 @@ void cz_free(void *p) { free(p); }
 u64 cz_time_us(void) { return 0; }
 bool cz_should_yield(void) { return false; }
 void cz_yield(void) {}
-i64 cz_fsize(cz_file_t *f) { (void)f; return sizeof disk; }
+static size_t mock_size=sizeof disk;
+i64 cz_fsize(cz_file_t *f) { (void)f; return mock_size; }
+int cz_stat(const char *path, cz_stat_t *st)
+{
+    assert(!strcmp(path,PACK_ROOT "/west/pack.bin"));
+    st->size=mock_size;
+    return 0;
+}
+int cz_open(const char *path,int flags,cz_file_t **out)
+{
+    static cz_file_t file;
+    assert(!strncmp(path,PACK_ROOT "/west/",sizeof(PACK_ROOT "/west/")-1));
+    assert(flags==CZ_O_RDONLY);
+    file.cursor=0;
+    *out=&file;
+    return 0;
+}
+int cz_close(cz_file_t *f) { (void)f; return 0; }
+void cz_ui_toast(const char *text,int ms) { (void)text; (void)ms; }
 i64 cz_seek(cz_file_t *f, i64 off, int whence)
 {
     assert(whence == CZ_SEEK_SET && off >= 0 && (u64)off <= sizeof disk);
@@ -380,8 +398,52 @@ static void check_mesh_batches(void)
     }
 }
 
+static void check_headers(void)
+{
+    init_crc();
+    int error;
+    city_pack_t p={0};
+    memcpy(disk,"CMP1",4);
+    put32(disk+8,1);
+    put32(disk+12,4096);
+    put32(disk+60,1);
+    put32(disk+64,1);
+    put32(disk+68,9);
+    memcpy(disk+72,"west",4);
+    for (unsigned version=1;version<=2;version++) {
+        mock_size=version==1 ? 96 : 128;
+        put32(disk+4,version | (mock_size<<16));
+        if (version==2) {
+            put32(disk+92,5);
+            put32(disk+96,crc((const u8 *)"abcde",5));
+        }
+        put32(disk+mock_size-4,crc(disk,mock_size-4));
+        assert(read_pack(&p,"WEST",&error) && p.version==version && p.revision==9);
+        disk[12]^=1;
+        assert(!read_pack(&p,"west",&error) && error==1);
+        disk[12]^=1;
+    }
+    disk[4]=3;
+    assert(!read_pack(&p,"west",&error) && error==3);
+    cz_file_t f={0};
+    city_file=&f;
+    pack=&p;
+    mock_size=5;
+    memcpy(disk,"abcde",5);
+    assert(!strcmp(cz_map_optional("places.bin","fallback"),PACK_ROOT "/west/places.bin"));
+    assert(!*cz_map_optional("graph.bin","fallback"));
+    p.checked=p.valid=0;
+    disk[0]='f';
+    assert(!*cz_map_optional("places.bin","fallback"));
+    city_file=NULL;
+    pack=NULL;
+    memset(disk,0,128);
+    mock_size=sizeof disk;
+}
+
 int main(void)
 {
+    check_headers();
     pack = &packs[0];
     check_mesh_edges();
     check_mesh_batches();

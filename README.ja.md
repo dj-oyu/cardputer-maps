@@ -70,3 +70,10 @@ python3 -B tools/maps/fetch.py --japan
 [追加データ](docs/modules/maps-japan.md#nearby-search-and-walking)を入れた地域では、全国地図の隣接区画を含めて **S** から施設検索、**L** から徒歩経路の手順表示ができます。探索範囲は周辺に限られます。
 
 全国地図で区画をまたぐ市街地の徒歩探索に対応しました。**R** で出発地を指定し、**O** で縮小して移動した後、目的地で **W** を押します。[操作方法](docs/USAGE.md#walking-across-map-cells)
+
+## ナビの操作
+
+**K** で地図の診断、全国検索、GPSの記録・再生、表示の保存設定、目的地への復帰を選べます。
+音声モデルがある端末では **J** で日本語の徒歩案内を切り替えられます。
+終了時に表示位置を保存します。GPSログは記録を開始した場合だけSDに残ります。
+[操作と保存内容](docs/USAGE.md#map-tools-and-privacy)・[全国検索](docs/modules/maps-search.md)・[SDへの導入](docs/modules/maps-japan.md)

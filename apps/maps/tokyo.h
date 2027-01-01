@@ -28,3 +28,5 @@ const char *cz_map_pack_name(int i);
 const cz_map_grid_t *cz_map_grid(int i);
 bool cz_map_switch_pack(int i);
 const char *cz_map_optional(const char *name, const char *fallback);
+
+void cz_map_diagnose(char *text, size_t capacity);

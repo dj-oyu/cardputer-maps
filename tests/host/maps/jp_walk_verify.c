@@ -1,5 +1,5 @@
 /* Exercise the WPC1 walk reader on byte-aligned spans. */
-#include "jp_nav.h"
+#include "detour.h"
 #include <assert.h>
 #include <cz/kernel.h>
 #include <cz/mem.h>
@@ -279,8 +279,52 @@ static void large(void)
     free(e);
 }
 
+static cz_jp_cell_t expanded;
+static int expansions;
+const cz_jp_cell_t *cz_jp_extended(int lat,int lon)
+{
+    assert(lat==1 && lon==2);
+    expansions++;
+    return &expanded;
+}
+
+static void detours(void)
+{
+    /* Two station entrances, connected on the north side of a barrier.
+     * The wider graph adds a mapped southern passage via explicit links. */
+    u8 vertices[24], edges[24], narrow[16];
+    write_pair(vertices,0,0,0);
+    write_pair(vertices,1,0,750);
+    write_pair(vertices,2,100,750);
+    write_pair(vertices,3,100,0);
+    write_pair(vertices,4,0,-300);
+    write_pair(vertices,5,100,-300);
+    memcpy(narrow,vertices,sizeof narrow);
+    write_pair(edges,0,0,1);
+    write_pair(edges,1,1,2);
+    write_pair(edges,2,2,3);
+    write_pair(edges,3,0,4);
+    write_pair(edges,4,4,5);
+    write_pair(edges,5,5,3);
+    cz_jp_cell_t home={.vertices=narrow,.edges=edges,.nvertices=4,.nedges=3};
+    expanded=(cz_jp_cell_t){.vertices=vertices,.edges=edges,.nvertices=6,.nedges=6};
+    assert(PLAN(&home,P(0,0),P(100,0))==4 && metres==1600);
+    assert(walk_with_detour(&home,1,2,P(0,0),P(100,0),route,512,&metres)==4);
+    assert(metres==700 && route[1].north==-300 && expansions==1);
+    assert(walk_with_detour(&home,1,2,P(0,0),P(0,750),route,512,&metres)==2);
+    assert(metres==750 && expansions==1);
+    /* Clipped entrance in a larger window must not extend the start gap. */
+    cz_jp_walk_reset();
+    write_pair(vertices,0,12,0);
+    assert(walk_with_detour(&home,1,2,P(0,0),P(100,0),route,512,&metres)==4);
+    assert(metres==1600 && route[0].east==0 && route[1].north==750 && expansions==2);
+    cz_jp_walk_reset();
+    assert(!allocations);
+}
+
 int main(void)
 {
+    detours();
     example();
     pairs();
     alternatives();

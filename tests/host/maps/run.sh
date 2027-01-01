@@ -58,3 +58,7 @@ if [ -n "${CZ_MAPS_WALK_DIR:-}" ]; then
     ${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -Iinclude -Iapps/maps tests/host/maps/jp_long_verify.c -lm -lz -o build/maps-host/jp_long_verify
     build/maps-host/jp_long_verify "$CZ_MAPS_WALK_DIR"
 fi
+
+${CC:-cc} -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -DCZ_MAP_PLACES_HOST -Iinclude -Iapps/maps tests/host/maps/guidance_verify.c apps/maps/steps.c -lm -o build/maps-host/guidance_verify
+build/maps-host/guidance_verify
+sh tests/host/maps/search_run.sh

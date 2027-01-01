@@ -2,7 +2,11 @@
 
 See the [accepted storage contract](maps-format.md) for versioning and migration.
 
-CMP1 version 1 is the on-card contract for the streaming city reader.
+The streaming city reader accepts CMP1 v1 and v2 detail packs.
+The examples below default to v1 for older devices. Add `--format 2` to
+`region.py` or `pack.py build` to bind search and routing files by size
+and CRC. Use a new revision when changing format under an existing ID.
+V2 does not borrow sidecars from the Tokyo preview directory.
 Keep the existing [regional atlas](maps-regions.md) separate. A city directory
 contains no executable code or firmware-specific manifest. The PC prepares
 all data locally. Replacing a pack does not require a firmware build.
@@ -87,9 +91,11 @@ To remove only this pack, run
 and other packs stay outside its directory. Install verifies a staged copy,
 then renames the old directory to `.prev-<id>` before publishing the new
 one. A failed final rename restores the previous directory. FAT renames
-are not a power-loss transaction. If interrupted, use `check` on both
-copies, restore the valid one under its ID and inspect leftover `.cmp-*`
-directories before discarding them. Damaged packs and directories with
+are not a power-loss transaction. With a previous directory present, run
+`python3 -B tools/maps/pack.py recover "$SD" tokyo`. This verifies both copies,
+keeps a compatible newer revision, or restores the verified previous copy.
+A corrupt replacement is retained as `.bad-tokyo`. Inspect leftover
+`.cmp-*` directories separately. Damaged packs and directories with
 unmanaged files require manual inspection before replacement or removal.
 
 ## Directory and metadata

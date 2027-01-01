@@ -20,23 +20,28 @@ static const char *const kinds[]={
     "attraction tourism 観光 かんこう"
 };
 
-/* Match without a second index on disk. Fold ASCII case and full-width
- * katakana in place: each folded glyph has the original byte length. */
+/* Keep display labels intact. Normalized bytes are no longer than the input. */
 static void fold(char *s)
 {
-    for (u8 *p=(u8 *)s; *p; ++p) {
-        if (*p>='A' && *p<='Z') *p += 'a'-'A';
-        if (*p!=0xe3 || (p[1]&0xc0)!=0x80 || (p[2]&0xc0)!=0x80) continue;
-        unsigned cp = 0x3000 + ((p[1]&63)<<6) + (p[2]&63);
-        if (cp>=0x30a1 && cp<=0x30f6) {
-            cp-=0x60;
-            p[1]=0x80|((cp>>6)&63);
-            p[2]=0x80|(cp&63);
-        } else if (cp==0x3000) {
-            p[0]=p[1]=p[2]=' ';
+    u8 *out=(u8 *)s;
+    for (u8 *p=(u8 *)s; *p;) {
+        unsigned c=*p++;
+        if (c==0xc5 && (*p==0x8c || *p==0x8d || *p==0xaa || *p==0xab))
+            c=*p++<0x90?'o':'u';
+        else if ((c==0xe3 || c==0xef) && (p[0]&192)==128 && (p[1]&192)==128) {
+            unsigned cp=((c&15)<<12)|((p[0]&63)<<6)|(p[1]&63);
+            if (cp>=0xff01 && cp<=0xff5e) { c=cp-0xfee0; p+=2; }
+            else if (cp==0x3000) { c=' '; p+=2; }
+            else if (cp>=0x30a1 && cp<=0x30f6) {
+                cp-=96;
+                *out++=0xe3; *out++=0x80|((cp>>6)&63); *out++=0x80|(cp&63);
+                p+=2;
+                continue;
+            }
         }
-        p+=2;
+        *out++=c>='A' && c<='Z' ? c+32 : c;
     }
+    *out=0;
 }
 
 static u32 distance2(cz_map_point_t from, cz_map_point_t to)
@@ -91,6 +96,20 @@ int cz_jp_find(const cz_jp_cell_t *cell, cz_map_point_t from, const char *query,
         for (unsigned k=1;k<CZ_ARRAY_SIZE(kinds);k++)
             if (strstr(kinds[k],terms[j])) category[j]|=1u<<k;
 
+    /* Station names often omit the suffix in one of the aliases. */
+    char station[QUERY];
+    unsigned last=nt ? nt-1 : 0;
+    station[0]=0;
+    if (nt) {
+        size_t n=strlen(terms[last]);
+        size_t suffix=n>6 && !strcmp(terms[last]+n-6,"えき") ? 6 :
+                      n>3 && !strcmp(terms[last]+n-3,"駅") ? 3 : 0;
+        if (suffix) {
+            memcpy(station,terms[last],n-suffix);
+            station[n-suffix]=0;
+        }
+    }
+
     struct match { const char *name; cz_map_point_t pos; u32 d; unsigned len; } top[RESULTS];
     int used=0;
     const u8 *p=cell->places;
@@ -124,7 +143,8 @@ int cz_jp_find(const cz_jp_cell_t *cell, cz_map_point_t from, const char *query,
                 fold(record);
                 unsigned j=0;
                 while (j<nt && ((category[j]&(1u<<kind)) || strstr(record,terms[j]))) ++j;
-                if (j!=nt) continue;
+                if (j!=nt && !(j==last && kind==1 && station[0] && strstr(record,station)))
+                    continue;
             }
             int at=used;
             while (at && top[at-1].d>d) --at;
