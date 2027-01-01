@@ -154,6 +154,67 @@ class TestWalk2(unittest.TestCase):
                          ("conveying", "forward"), ("highway", "motorway")):
             self.assertFalse(walk.walkable({**base, k: value}))
 
+    def test_arterial_policy(self):
+        for road in walk.ARTERIAL:
+            self.assertTrue(walk.walkable({"highway": road}))
+            self.assertTrue(walk.walkable({"highway": road, "bridge": "yes", "maxspeed": "60"}))
+            self.assertFalse(walk.walkable({"highway": road, "maxspeed": "70"}))
+            self.assertFalse(walk.walkable({"highway": road, "tunnel": "yes"}))
+            self.assertFalse(walk.walkable({"highway": road, "sidewalk:right": "separate"}))
+            self.assertFalse(walk.walkable({"highway": road, "sidewalk": "no"}))
+        for road in walk.MAJOR-walk.ARTERIAL:
+            self.assertFalse(walk.walkable({"highway": road}))
+            self.assertTrue(walk.walkable({"highway": road, "sidewalk:left": "yes"}))
+            self.assertTrue(walk.walkable({"highway": road, "foot": "designated"}))
+        for road in ("motorway", "motorway_link", "service", "track", "construction"):
+            self.assertFalse(walk.walkable({"highway": road, "sidewalk": "both"}))
+        for road in walk.MAJOR:
+            base = {"highway": road, "sidewalk": "both", "foot": "yes"}
+            for key, value in (("motorroad", "yes"), ("expressway", "yes"), ("toll", "yes"),
+                               ("access", "private"), ("access", "delivery"), ("access", "destination"),
+                               ("access:conditional", "no @ (Mo)"), ("foot:conditional", "no @ (Tu)"),
+                               ("oneway:foot", "-1"), ("foot:forward", "use_sidepath"),
+                               ("foot:backward", "private"), ("foot:forward:conditional", "no @ (Tu)"),
+                               ("barrier", "wall"), ("area", "yes"), ("foot", "no")):
+                with self.subTest(road=road, key=key, value=value):
+                    self.assertFalse(walk.walkable({**base, key: value}))
+
+    def test_arterial_crossing_preserves_node_identity(self):
+        # The only connection across the seam is a primary bridge. The
+        # path with the same coordinates but different node IDs stays apart.
+        xml = """<osm>
+          <node id="1" lon="139.999" lat="35.001"/>
+          <node id="2" lon="139.9999" lat="35.001"/>
+          <node id="3" lon="140.0001" lat="35.001"/>
+          <node id="4" lon="140.001" lat="35.001"/>
+          <node id="5" lon="140.0001" lat="35.001"/>
+          <node id="6" lon="140.002" lat="35.001"/>
+          <node id="7" lon="140.003" lat="35.001"><tag k="foot" v="no"/></node>
+          <way id="10"><nd ref="1"/><nd ref="2"/><tag k="highway" v="residential"/></way>
+          <way id="11"><nd ref="2"/><nd ref="3"/><tag k="highway" v="primary"/>
+            <tag k="bridge" v="yes"/></way>
+          <way id="12"><nd ref="3"/><nd ref="4"/><tag k="highway" v="tertiary"/></way>
+          <way id="13"><nd ref="5"/><nd ref="6"/><tag k="highway" v="path"/></way>
+          <way id="14"><nd ref="6"/><nd ref="7"/><nd ref="3"/>
+            <tag k="highway" v="secondary"/></way>
+          <way id="15"><nd ref="6"/><nd ref="3"/><tag k="highway" v="trunk"/></way>
+        </osm>"""
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp)/"bridge.osm"
+            source.write_text(xml, encoding="utf8")
+            out = Path(tmp)/"pack"
+            stats = walk.build([source], out)
+            self.assertEqual(stats["arterial_primary_added"], 1)
+            self.assertEqual(stats["arterial_tertiary_added"], 1)
+            self.assertEqual(stats["arterial_trunk_reject"], 1)
+            west, east = layers(out)
+            for (_, data), nv, ne in ((west, 3, 2), (east, 5, 3)):
+                self.assertEqual(walk.NET.unpack_from(data), (b"NET2", nv, ne, 2))
+                seam = walk.NET.size+4*(nv+ne)
+                self.assertEqual({uid for _, uid in walk.BORDER.iter_unpack(data[seam:])}, {2, 3})
+            edges = list(struct.iter_unpack("<HH", east[1][36:48]))
+            self.assertEqual(edges, [(0, 1), (1, 2), (3, 4)])
+
     def test_join_extract_and_reject_mix(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

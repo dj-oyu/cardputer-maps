@@ -183,4 +183,6 @@ Press **K** in a local or national map, including the empty SD screen.
   Enter and walk a known route. Check the raw position against landmarks,
   verify that loss suppresses cues, and compare the recorded replay.
   Voice cues stay off during replay. Never assume that a gap crosses
-  a road, connects two floors or permits entry.
+  a road, connects two floors or permits entry. Arterial streets with
+  incomplete sidewalk tags may appear in routes. Check crossings, signs
+  and pedestrian access on site.

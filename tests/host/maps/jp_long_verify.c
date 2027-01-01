@@ -13,6 +13,7 @@
 #include <cz/vfs.h>
 
 static const char *root;
+static FILE *fixture;
 static unsigned opened, decoded, index_bytes, shard_bytes;
 struct cz_file { FILE *f; bool index; };
 /* Count requested heap bytes, excluding zlib, libc and allocator metadata. */
@@ -51,14 +52,20 @@ int cz_open(const char *path,int flags,cz_file_t **out)
     assert(flags==CZ_O_RDONLY && !f.f);
     char name[1024];
     snprintf(name,sizeof name,"%s/%s",root,strrchr(path,'/')+1);
-    f.f=fopen(name,"rb");
+    if (fixture) {f.f=fixture; rewind(f.f);}
+    else f.f=fopen(name,"rb");
     if (!f.f) return -CZ_ENOENT;
     f.index=strstr(path,".idx")!=NULL;
     opened++;
     *out=&f;
     return 0;
 }
-int cz_close(cz_file_t *f) { fclose(f->f); f->f=NULL; return 0; }
+int cz_close(cz_file_t *f)
+{
+    if (!fixture) fclose(f->f);
+    f->f=NULL;
+    return 0;
+}
 i64 cz_fsize(cz_file_t *f)
 {
     long pos=ftell(f->f);
@@ -166,6 +173,101 @@ static void projections(void)
     assert(jp_astar(&graph,&(jp_queue_t){.visit=work},a,c,path,3,&m)==-CZ_ENOENT);
 }
 
+static void store32(u8 *dst,u32 n)
+{
+    walk_store(dst,n);
+    walk_store(dst+2,n>>16);
+}
+
+/* Generated in memory, no map extract. The only way through cell (1,0)
+ * visits two disconnected pieces by going around the block to the north.
+ * Matching the coordinates alone must not connect the two pieces. The
+ * remainder extends beyond the old 220-cell cutoff. */
+static void long_detour(bool sever)
+{
+    enum { LAST=228, X=5590, Y=1427 };
+    struct vertex { int x,y,offset; } pts[LAST+10]={
+        {0,0,0},{1,0,100},{2,0,0},{2,1,0},{1,1,0},{1,0,-100},
+        {1,-1,0},{2,-1,0},{3,-1,0}
+    };
+    int n=9;
+    for (int i=3;i<=LAST;i++) pts[n++]=(struct vertex){i,0,0};
+    double lat=(Y+.5)/40, w=111320*cos(lat*M_PI/180)/40;
+    cz_jp_close();
+    assert(!live_bytes);
+    peak_bytes=decoded=0;
+    fixture=tmpfile();
+    assert(fixture && fwrite("JWS2\0\0\0\0fixture!",1,16,fixture)==16);
+    walk_index=cz_calloc(n,36);
+    walk_rows=0;
+    memcpy(walk_id,"fixture!",8);
+    walk_paged=false;
+    walk_split=true;
+    walk_stride=36;
+    for (int y=-1;y<=1;y++) for (int x=0;x<=LAST;x++) {
+        int ids[8],nv=0,ne=0,prev=-1;
+        u8 net[192]={0},edges[32],zip[256];
+        double scale=cos((lat+y/40.0)*M_PI/180)/cos(lat*M_PI/180);
+        for (int j=0;j<n;j++) {
+            if (pts[j].x!=x || pts[j].y!=y) continue;
+            for (int i=CZ_MAX(j-1,prev+1);i<=CZ_MIN(j+1,n-1);i++) {
+                assert(nv<8);
+                ids[nv]=i;
+                walk_store(net+16+4*nv,(int)round((pts[i].x-x)*w*scale));
+                walk_store(net+18+4*nv,(int)round((pts[i].y-y)*110940.0/40)+pts[i].offset);
+                if (nv && prev+1==i && (i==j || i==j+1)) {
+                    walk_store(edges+4*ne,nv-1);
+                    walk_store(edges+4*ne+2,nv);
+                    ne++;
+                }
+                prev=i;
+                nv++;
+            }
+        }
+        if (!nv) continue;
+        memcpy(net,"NET2",4);
+        store32(net+4,nv);
+        store32(net+8,ne);
+        store32(net+12,nv);
+        memcpy(net+16+4*nv,edges,4*ne);
+        int bytes=16+4*(nv+ne);
+        for (int i=0;i<nv;i++) {
+            walk_store(net+bytes,i);
+            store32(net+bytes+2,ids[i]+1);
+            store32(net+bytes+6,sever && x>=10 ? 2 : 1);
+            bytes+=10;
+        }
+        z_stream z={.next_in=net,.avail_in=bytes,.next_out=zip,.avail_out=sizeof zip};
+        assert(deflateInit2(&z,1,Z_DEFLATED,-15,8,Z_DEFAULT_STRATEGY)==Z_OK);
+        assert(deflate(&z,Z_FINISH)==Z_STREAM_END && deflateEnd(&z)==Z_OK);
+        u8 *row=walk_index+36*walk_rows++;
+        store32(row,((Y+y)<<16)+(X+x));
+        store32(row+20,ftell(fixture));
+        store32(row+24,z.total_out);
+        store32(row+28,bytes);
+        store32(row+32,crc(net,bytes));
+        assert(fwrite(zip,1,z.total_out,fixture)==z.total_out);
+    }
+    cz_map_point_t out[4096],a={0,0},b={round(LAST*w),0};
+    int metres=0;
+    int result=cz_jp_long(356812000,1397671000,a,b,out,4096,&metres);
+    printf("detour sever=%d result=%d metres=%d cells=%u peak=%zu\n",
+           sever,result,metres,decoded,peak_bytes);
+    fflush(stdout);
+    if (sever) assert(result==-CZ_EHOSTUNREACH && !metres && decoded<40);
+    else {
+        assert(result==n && metres>b.east+12000 && decoded>220 && decoded<=(unsigned)n);
+        for (int i=0;i<n;i++) {
+            assert(fabs(out[i].east-pts[i].x*w)<2);
+            assert(fabs(out[i].north-pts[i].y*110940.0/40-pts[i].offset)<2);
+        }
+    }
+    fclose(fixture);
+    fixture=NULL;
+    cz_jp_close();
+    assert(!live_bytes);
+}
+
 /* Approximate station test points, same cell centre as the device. */
 static void range_test(void)
 {
@@ -187,7 +289,7 @@ static void range_test(void)
                ends[k].name,n,m,dist(from,to),decoded,index_bytes,shard_bytes,peak_bytes,
                n>0?dist(from,path[0]):-1,n>0?dist(to,path[n-1]):-1);
         assert(n!=-CZ_ENODEV);
-        assert(decoded<=220);
+        assert(decoded<=600);
         if (n>0) {
             assert(n>=2 && n<=4096 && m>0);
             assert(dist(from,path[0])<127 && dist(to,path[n-1])<127);
@@ -202,8 +304,11 @@ int main(int argc,char **argv)
 {
     if (argc==3 && !strcmp(argv[2],"bench")) {root=argv[1];range_test();return 0;}
     assert(argc==2);
-    projections();
     root=argv[1];
+    long_detour(false);
+    long_detour(true);
+    if (!strcmp(argv[1],"synthetic")) return 0;
+    projections();
     cz_map_point_t tokyo={416,-699}, sapporo={-952,688};
     verify(356812000,1397671000,tokyo,(cz_map_point_t){416-6144,-699});
     verify(430687000,1413508000,sapporo,(cz_map_point_t){-952+6144,688});

@@ -104,7 +104,57 @@ def plan(rows, cap):
     return dest, sequence
 
 
-def transfer(src, out, rows, tag, dest, new_tag, sequence, verify):
+def delta_graph(raw):
+    """Group low bytes before high bytes in blocks of 128 coordinate pairs."""
+    if len(raw)<16 or raw[:4] not in (b"NET2", b"CHN2"):
+        raise ValueError("invalid graph")
+    nv, = struct.unpack_from("<I",raw,4)
+    if not 0<nv<=65535 or len(raw)<16+4*nv:
+        raise ValueError("invalid vertices")
+    out = bytearray(raw)
+    out[:4] = b"DNT2" if raw[:4]==b"NET2" else b"DCH2"
+    x0 = y0 = 0
+    for start in range(16,16+nv*4,512):
+        stop = min(16+nv*4,start+512)
+        block = bytearray()
+        for x,y in struct.iter_unpack("<hh",raw[start:stop]):
+            block.extend(struct.pack("<HH",(x-x0)&65535,(y-y0)&65535))
+            x0,y0 = x,y
+        out[start:stop] = block[::2]+block[1::2]
+    return out
+
+
+def pack_graphs(src,rows,tag):
+    packed = {}
+    with ExitStack() as stack:
+        files = {}
+        for key,desc in rows.items():
+            offset,code,size,crc = desc[4:]
+            if not size:
+                continue
+            shard,length = divmod(code,LIMIT)
+            if shard not in files:
+                f = stack.enter_context((src/f"v{shard:03d}.bin").open("rb"))
+                if f.read(16)!=SHARD_HEADER.pack(b"JWS2",shard,*tag):
+                    raise ValueError("wrong source shard")
+                files[shard] = f
+            f = files[shard]
+            f.seek(offset)
+            stream = zlib.decompressobj(-15)
+            raw = stream.decompress(f.read(length),size+1)
+            if not stream.eof or stream.unused_data or len(raw)!=size or zlib.crc32(raw)!=crc:
+                raise ValueError("bad source stream")
+            data = delta_graph(raw)
+            enc = zlib.compressobj(6,wbits=-15)
+            blob = enc.compress(data)+enc.flush()
+            if len(blob)<length:
+                packed[key] = blob
+                desc[5] = shard*LIMIT+len(blob)
+                desc[7] = zlib.crc32(data)
+    return packed
+
+
+def transfer(src, out, rows, tag, dest, new_tag, sequence, verify, packed_graphs=None):
     files = {}
     current = -1
     with ExitStack() as stack:
@@ -118,13 +168,13 @@ def transfer(src, out, rows, tag, dest, new_tag, sequence, verify):
                 files[shard] = f
             f = files[shard]
             f.seek(offset)
-            blob = f.read(length)
+            blob = packed_graphs[key] if i and packed_graphs and key in packed_graphs else f.read(length)
             if not verify:
                 stream = zlib.decompressobj(-15)
                 raw = stream.decompress(blob, size+1)
                 if (len(blob) != length or not stream.eof or stream.unused_data
                         or len(raw) != size or zlib.crc32(raw) != crc
-                        or not raw.startswith((b"NET2", b"CHN2") if i else b"POI2")):
+                        or not raw.startswith((b"NET2", b"CHN2", b"DNT2", b"DCH2") if i else b"POI2")):
                     raise ValueError("bad source stream")
             off, code, *rest = dest[key][i:i+4]
             target = code//LIMIT
@@ -153,23 +203,27 @@ def transfer(src, out, rows, tag, dest, new_tag, sequence, verify):
     return current+1
 
 
-def build(src, out, cap=CAP):
+def build(src, out, cap=CAP, compact=False):
     if not SHARD_HEADER.size < cap <= CAP:
         raise ValueError("invalid shard cap")
     rows, tag = read_index((src/"walk2.idx").read_bytes(), False)
+    packed_graphs = {}
+    if compact:
+        plan(rows, cap)
+        packed_graphs = pack_graphs(src, rows, tag)
     dest, sequence = plan(rows, cap)
     index, new_tag = paged_index(dest)
     meta = json.loads((src/"walk2-sources.json").read_text(encoding="utf8"))
     notice = (src/"walk2-license.txt").read_bytes()
     out.mkdir(parents=True)
-    n = transfer(src, out, rows, tag, dest, new_tag, sequence, False)
+    n = transfer(src, out, rows, tag, dest, new_tag, sequence, False, packed_graphs)
     pending = out/"walk3.idx.tmp"
     pending.write_bytes(index)
     check, check_tag = read_index(pending.read_bytes(), True)
     if check != dest or check_tag != new_tag:
         raise ValueError("changed index")
-    transfer(src, out, rows, tag, check, check_tag, sequence, True)
-    stats = dict(cells=len(rows), shards=n, blocks=len(sequence), index=len(index),
+    transfer(src, out, rows, tag, check, check_tag, sequence, True, packed_graphs)
+    stats = dict(delta_cells=len(packed_graphs), cells=len(rows), shards=n, blocks=len(sequence), index=len(index),
                  initial_index_bytes=page_start(len(rows)), shard_limit=cap)
     for i, name in ((0, "poi_bytes"), (4, "graph_bytes")):
         stats[name] = sum(desc[i+1] % LIMIT for desc in rows.values())
@@ -185,5 +239,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("src", type=Path)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--compact", action="store_true", help="use lossless DNT2/DCH2 on compatible readers")
     args = parser.parse_args()
-    print(json.dumps(build(args.src, args.out)))
+    print(json.dumps(build(args.src, args.out, compact=args.compact)))

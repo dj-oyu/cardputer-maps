@@ -269,10 +269,38 @@ invalid:
     return NULL;
 }
 
+/* Optional JWA3 delta coordinates. Restore in place after the stream CRC
+ * and before ordinary chain expansion and vertex/edge validation. */
+static bool walk_undelta(u8 *p,unsigned size)
+{
+    if (size<16) return false;
+    bool chain=!memcmp(p,"DCH2",4);
+    if (!chain && memcmp(p,"DNT2",4)) return true;
+    unsigned nv=r32(p+4);
+    if (!nv || nv>WALK_VERTICES || 16+4*nv>size) return false;
+    u8 buf[512];
+    u16 prev[2]={0,0};
+    for (unsigned base=0;base<nv;base+=128) {
+        unsigned n=CZ_MIN(128u,nv-base)*2;
+        u8 *block=p+16+4*base;
+        memcpy(buf,block,2*n);
+        for (unsigned i=0;i<n;i++) {
+            u16 value=prev[i&1]+buf[i]+256u*buf[n+i];
+            prev[i&1]=value;
+            block[2*i]=(u8)value;
+            block[2*i+1]=(u8)(value>>8);
+        }
+        if (base && !(base%8192)) cz_yield();
+    }
+    memcpy(p,chain?"CHN2":"NET2",4);
+    return true;
+}
+
 static u8 *walk_read_graph(const u8 *d,cz_jp_cell_t *cell)
 {
     unsigned size=r32(d+8);
     u8 *p=walk_unpack(d);
+    if (walk_paged && p && !walk_undelta(p,size)) {cz_free(p);return NULL;}
     if (walk_split && p && !memcmp(p,"CHN2",4)) {
         u8 *net=walk_expand(p,size,&size);
         cz_free(p);

@@ -71,6 +71,22 @@ class LayoutTests(unittest.TestCase):
                 layout.build(src, root/"bad")
             self.assertFalse((root/"bad"/"walk3.idx").exists())
 
+    def test_delta_vertices(self):
+        import struct
+        for magic, expected in ((b"NET2",b"DNT2"),(b"CHN2",b"DCH2")):
+            vertices = b"".join(struct.pack("<hh",x-50,3*x) for x in range(129))
+            raw = struct.pack("<4sIII",magic,129,1,0)+vertices+b"tail"
+            enc = layout.delta_graph(raw)
+            self.assertEqual(enc[:4],expected)
+            self.assertEqual(enc[16:20],bytes([206,0,1,3]))
+            self.assertEqual(enc[16+256:16+258],bytes([255,0]))
+            self.assertEqual(enc[16+512:],bytes([1,3,0,0])+b"tail")
+            with self.assertRaises(ValueError):
+                layout.delta_graph(raw[:20])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            layout.build(self.fixture(root), root/"delta", compact=True)
+
     def test_boundaries(self):
         self.assertEqual(layout.page_start(60*128), 512)
         self.assertEqual(layout.page_start(60*128+1), 1024)

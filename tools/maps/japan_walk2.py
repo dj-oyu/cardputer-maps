@@ -30,6 +30,9 @@ ENTRY = struct.Struct("<IH")
 IDENTITY = struct.Struct("<q")
 BUCKETS = 128
 EXTRA = {"steps", "pedestrian", "footway", "path", "corridor", "elevator"}
+ARTERIAL = {"primary", "secondary", "tertiary"}
+MAJOR = ARTERIAL | {"trunk", "trunk_link", "primary_link", "secondary_link", "tertiary_link"}
+SIDEWALKS = ("sidewalk", "sidewalk:left", "sidewalk:right", "sidewalk:both")
 RESTRICTED = {"ticket", "restricted", "use_sidepath", "members", "employees"}
 
 
@@ -39,6 +42,34 @@ def public(t):
                 "ticket_gate", "turnstile", "full-height_turnstile", "full_height_turnstile")
             and t.get("railway") != "ticket_gate")
 
+
+def arterial(t, explicit):
+    # JWA has no information about sidewalk sides or time of day. Do not
+    # reuse the carriageway for a separately mapped path, or infer links
+    # to a path nearby. Existing OSM node identities are the only joins.
+    if (t.get("motorroad", "no") != "no" or t.get("expressway", "no") != "no"
+            or t.get("toll") == "yes" or t.get("foot") not in (None, "yes", "designated", "permissive")
+            or t.get("access") not in (None, "yes", "permissive", "public")
+            or t.get("foot:forward") not in (None, "yes", "designated", "permissive")
+            or t.get("foot:backward") not in (None, "yes", "designated", "permissive")
+            or any(k.startswith("foot:") and k.endswith(":conditional") for k in t)):
+        return False
+    if explicit:
+        return True
+    # A road tunnel or indoor link needs explicit pedestrian permission.
+    if (t.get("tunnel", "no") != "no" or t.get("indoor", "no") != "no"
+            or t.get("level", "0") != "0" or t.get("location") == "underground"):
+        return False
+    if t.get("sidewalk") in ("separate", "no", "none") or t.get("sidewalk:both") in ("separate", "no"):
+        return False
+    if any(t.get(k) in ("both", "left", "right", "yes") for k in SIDEWALKS):
+        return True
+    if any(k in t for k in SIDEWALKS):
+        return False
+    # Plain surface arterials can carry the only link between residential
+    # streets. No implicit ramps, trunk roads, service roads or expressways.
+    speed = t.get("maxspeed", "")
+    return t["highway"] in ARTERIAL and (not speed or (speed.isdecimal() and int(speed) <= 60))
 
 
 def walkable(t):
@@ -52,6 +83,8 @@ def walkable(t):
             or t.get("foot:forward") in DENY or t.get("foot:backward") in DENY):
         return False
     explicit = t.get("foot") in ("yes", "designated")
+    if road in MAJOR:
+        return arterial(t, explicit)
     if (t.get("tunnel", "no") != "no" or t.get("indoor", "no") != "no"
             or t.get("level", "0") != "0" or t.get("location") == "underground"):
         return explicit or road in EXTRA
@@ -100,6 +133,12 @@ class Stage:
     def way(self, uid, t, get_points):
         record = poi(t)
         walking = walkable(t)
+        road = t.get("highway")
+        if road in MAJOR:
+            # Count input ways, before duplicate removal in overlapping PBFs.
+            decision = "reject" if not walking else (
+                "explicit" if t.get("foot") in ("yes", "designated") else "added")
+            self.stats[f"arterial_{road}_{decision}"] += 1
         if not walking and not record:
             return
         points = get_points()
@@ -368,7 +407,7 @@ def build(sources, out, tmp=None, merge_ids=False):
                 reader(path, Stage(files, stats))
         stats["scratch_bytes"] = sum(p.stat().st_size for p in paths)
         stats["stage_s"] = round(time.monotonic()-start, 3)
-        stamp = hashlib.sha256(b"JWA2-CHN2-station" + b"".join(bytes.fromhex(h["sha256"]) for h in hashes))
+        stamp = hashlib.sha256(b"JWA2-CHN2-arterial-v1" + b"".join(bytes.fromhex(h["sha256"]) for h in hashes))
         dataset = struct.unpack("<II", stamp.digest()[:8])
         out.mkdir(parents=True)
         (out/"walk2-license.txt").write_text(NOTICE, encoding="utf-8")

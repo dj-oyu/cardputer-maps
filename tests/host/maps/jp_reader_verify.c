@@ -233,6 +233,18 @@ static void check_paged(void)
 
 int main(void)
 {
+    /* Two signed coordinate deltas, including wrap and a block crossing. */
+    u8 delta[16+4*129]={0};
+    memcpy(delta,"DNT2",4);
+    delta[4]=129;
+    delta[16]=255;
+    delta[16+256]=255;
+    delta[17]=3;
+    delta[16+512]=2;
+    assert(!walk_undelta(delta,sizeof delta-1));
+    assert(walk_undelta(delta,sizeof delta) && !memcmp(delta,"NET2",4));
+    assert((i16)r16(delta+16)==-1 && r16(delta+18)==3);
+    assert(r16(delta+16+512)==1 && r16(delta+18+512)==3);
     setup();
     assert(!cz_jp_load(0,0));
     const cz_jp_cell_t *names=cz_jp_first(LAT,LON);

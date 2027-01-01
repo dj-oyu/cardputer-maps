@@ -1,10 +1,64 @@
+/* For very long routes a straight line can point both searches into
+ * different valleys. Estimate remaining cost from the existing raw graph
+ * lengths in the paged index. This only orders candidate cells. It never
+ * admits an edge or joins two components. */
+typedef struct { int x,y,w,h; u32 *field[2]; u8 *cost; } far_guide_t;
+static int guide_index(const far_guide_t *g,u32 key)
+{
+    int x=(int)(key&65535)-g->x,y=(int)(key>>16)-g->y;
+    return x<0 || y<0 || x>=g->w || y>=g->h?-1:y*g->w+x;
+}
+static void guide_build(far_guide_t *g,u32 a,u32 b)
+{
+    int x=a&65535,y=a>>16,dx=(int)(b&65535)-x,dy=(int)(b>>16)-y;
+    /* Allow 24 extra cells around the endpoint box. At most 630 kB. */
+    g->x=x+CZ_MIN(0,dx)-24;g->y=y+CZ_MIN(0,dy)-24;
+    g->w=(int)fabs((double)dx)+49;g->h=(int)fabs((double)dy)+49;
+    int n=g->w*g->h;
+    if (n>70000) return;
+    u32 *mem=cz_malloc(9*n);
+    if (!mem) return;
+    g->field[0]=mem;g->field[1]=mem+n;g->cost=(u8 *)(mem+2*n);
+    for (int i=0;i<n;i++) {
+        const u8 *r=walk_row((g->y+i/g->w)*65536+g->x+i%g->w);
+        u32 len=r?r32(r+28):0;
+        g->cost[i]=!len?200:10+CZ_MIN(100u,65536u/(len+32u));
+        if (!(i&511)) cz_yield();
+    }
+    /* Eight alternating sweeps, approximate horizontal, vertical and
+     * diagonal lengths in the Japanese grid. Keep the outside rim infinite. */
+    for (int d=0;d<2;d++) {
+        u32 *f=g->field[d];
+        for (int i=0;i<n;i++) f[i]=10000000;
+        f[guide_index(g,d?a:b)]=0;
+        for (int pass=0;pass<8;pass++) {
+            int step=(pass&1)?-1:1;
+            for (int j=0;j<n;j++) {
+                int i=step==1?j:n-1-j;
+                if (i<g->w || i>=n-g->w || !(i%g->w) || i%g->w==g->w-1) continue;
+                int k=i-step*g->w;
+                u32 w=g->cost[i];
+                u32 next=CZ_MIN(f[i-step]+w*10,f[k]+w*12);
+                next=CZ_MIN(next,CZ_MIN(f[k-1],f[k+1])+w*16);
+                if (next<f[i]) f[i]=next;
+            }
+            cz_yield();
+        }
+    }
+}
 /* Streaming fallback for walks beyond the cached corridor. Expand one cell at
- * a time on alternate sides. A cell is settled once per side: approximate
- * route, bounded work. Only matching border IDs can cross a cell boundary. */
+ * a time on alternate sides. Revisit only for a new incoming seam on an unreached
+ * component. Only matching border IDs can cross a cell boundary. */
 enum { FAR_TASKS=2048, FAR_HASH=65536, FAR_CHUNK=4096, FAR_BLOCKS=128 };
 typedef struct { cz_map_point_t p; u32 parent; } far_step_t;
 typedef struct { u64 osm; u32 cost,step; } far_edge_t;
-typedef struct { u32 key,rank; } far_task_t;
+typedef struct {
+    u32 key,rank;
+    /* Bloom filter of seams outside all reached components last time.
+     * Collisions can only cause an extra read. */
+    u64 pending;
+    unsigned visits;
+} far_task_t;
 typedef struct {
     far_edge_t *table;
     unsigned entries,used;
@@ -16,6 +70,7 @@ typedef struct {
     far_step_t *blocks[FAR_BLOCKS];
     unsigned count,join[2];
     double w,h,lat;
+    far_guide_t guide;
 } far_plan_t;
 
 static far_step_t *far_at(far_plan_t *p,unsigned id)
@@ -43,14 +98,22 @@ static far_edge_t *far_border(far_side_t *s,u64 osm)
     return &s->table[i];
 }
 
-static bool far_offer(far_side_t *s,unsigned key,unsigned rank)
+static u64 far_bit(u64 osm)
+{
+    return 1ull<<((osm*11400714819323198485ull)>>58);
+}
+
+static bool far_offer(far_side_t *s,unsigned key,unsigned rank,u64 incoming)
 {
     for (unsigned i=0;i<s->used;i++) if (s->task[i].key==key) {
-        if (s->task[i].rank!=JP_UNSET && rank<s->task[i].rank) s->task[i].rank=rank;
+        far_task_t *t=&s->task[i];
+        if (rank<t->rank && (!t->visits ||
+            (incoming && t->visits<3 && (t->pending&far_bit(incoming)))))
+            t->rank=rank;
         return true;
     }
     if (s->used==FAR_TASKS) return false;
-    s->task[s->used++]=(far_task_t){key,rank};
+    s->task[s->used++]=(far_task_t){.key=key,.rank=rank};
     return true;
 }
 
@@ -94,9 +157,11 @@ static int far_trace(far_plan_t *p,jp_graph_t *g,jp_visit_t *v,unsigned id,
     return parent;
 }
 
-static int far_expand(far_plan_t *p,int dir,u32 key,jp_part_t *part,jp_graph_t *g,jp_visit_t *v)
+static int far_expand(far_plan_t *p,int dir,far_task_t *task,jp_part_t *part,jp_graph_t *g,jp_visit_t *v)
 {
     far_side_t *s=&p->side[dir], *other=&p->side[1-dir];
+    unsigned key=task->key;
+    task->pending=0;
     int col=(int)(key&65535)-(int)(walk_key&65535);
     int row=(int)(key>>16)-(int)(walk_key>>16);
     double x=col*p->w,y=row*p->h;
@@ -105,7 +170,7 @@ static int far_expand(far_plan_t *p,int dir,u32 key,jp_part_t *part,jp_graph_t *
     unsigned nb=r32(part->raw+12);
     jp_queue_t q={.visit=v};
     cz_map_point_t zero={0};
-    bool first=key==far_key(p,s->start);
+    bool first=task->visits==1 && key==far_key(p,s->start);
     cz_map_point_t local={round((s->start.east-x)/scale),round(s->start.north-y)};
     for (unsigned i=0;i<g->count;i++) {
         jp_breathe(g,i);
@@ -123,7 +188,9 @@ static int far_expand(far_plan_t *p,int dir,u32 key,jp_part_t *part,jp_graph_t *
             !far_close(far_at(p,a->step)->p,far_point(g->v[id],x,y,scale))) continue;
         jp_insert(&q,id,JP_UNSET,a->cost,g->v+id,zero);
     }
-    if (!q.used) return first?-CZ_ENOENT:0;
+    /* An empty incoming set can mean we reached the wrong component.
+     * Still collect pending border IDs below so a later exit can reopen it. */
+    if (first && !q.used) return -CZ_ENOENT;
     unsigned work=0;
     while (q.used) {
         unsigned id=jp_pop(&q);
@@ -161,13 +228,19 @@ static int far_expand(far_plan_t *p,int dir,u32 key,jp_part_t *part,jp_graph_t *
         jp_breathe(g,i);
         const u8 *b=border+10*i;
         unsigned id=r16(b);
-        if (v[id].cost==JP_UNSET) continue;
         u64 osm=walk_node(b);
+        if (v[id].cost==JP_UNSET) {
+            task->pending|=far_bit(osm);
+            continue;
+        }
         far_edge_t *a=far_border(s,osm), *z=far_border(other,osm);
         if (a->osm && a->cost<=v[id].cost) continue;
         int step=far_trace(p,g,v,id,x,y,scale);
         if (step<0) return step;
-        if (!a->osm && ++s->entries>FAR_HASH*3/4) return -CZ_ENOSPC;
+        /* A cheaper route through a known component can relax queued
+         * neighbors. Reopening a settled cell requires a new seam. */
+        bool fresh=!a->osm;
+        if (fresh && ++s->entries>FAR_HASH*3/4) return -CZ_ENOSPC;
         *a=(far_edge_t){osm,v[id].cost,step};
         cz_map_point_t pt=far_at(p,step)->p;
         if (z->osm && a->cost+z->cost<best && far_close(pt,far_at(p,z->step)->p)) {
@@ -182,7 +255,15 @@ static int far_expand(far_plan_t *p,int dir,u32 key,jp_part_t *part,jp_graph_t *
         int sy=dy>p->h/2-2?1:dy<2-p->h/2?-1:0;
         if (sx || sy) {
             u32 rank=a->cost+4*jp_cm(pt.east-s->goal.east,pt.north-s->goal.north,false);
-            if (!far_offer(s,key+sy*65536+sx,rank)) return -CZ_ENOSPC;
+            far_guide_t *g=&p->guide;
+            if (g->field[0]) {
+                int at=guide_index(g,key+sy*65536+sx);
+                /* 100 units per dense E/W cell (~2250 m), weighted 4x.
+                 * Keep the straight-line estimate outside the window. */
+                if (at>=0 && g->field[dir][at]<300000)
+                    rank=a->cost+g->field[dir][at]*9000u;
+            }
+            if (!far_offer(s,key+sy*65536+sx,rank,fresh?osm:0)) return -CZ_ENOSPC;
         }
     }
     return best!=JP_UNSET;
@@ -257,21 +338,38 @@ static int jp_far(cz_map_point_t from,cz_map_point_t to,cz_map_point_t *out,int 
         if (!s->table) goto done;
         s->start=d?to:from;
         s->goal=d?from:to;
-        far_offer(s,far_key(p,s->start),0);
+        far_offer(s,far_key(p,s->start),0,0);
     }
     /* Limit random reads even when the national graph is disconnected. */
-    for (int turn=0;turn<220;turn++) {
+    double direct=hypot(from.east-to.east,from.north-to.north);
+    int limit=CZ_CLAMP((int)(direct/750)+50,80,600);
+    if (direct>200000) guide_build(&p->guide,far_key(p,from),far_key(p,to));
+    double remain[2]={1e10,1e10};
+    int last_progress=0;
+    for (int turn=0;turn<limit;turn++) {
         int d=turn%2;
         far_task_t *next=NULL;
-        for (int pass=0;pass<2;pass++) {
-            far_side_t *s=&p->side[d];
-            for (unsigned i=0;i<s->used;i++)
-                if (s->task[i].rank!=JP_UNSET && (!next || s->task[i].rank<next->rank))
-                    next=&s->task[i];
-            if (next) break;
-            d=1-d;
-        }
+        far_side_t *s=&p->side[d];
+        for (unsigned i=0;i<s->used;i++)
+            if (s->task[i].rank!=JP_UNSET && (!next || s->task[i].rank<next->rank))
+                next=&s->task[i];
+        /* A sealed frontier has already published all reachable exits.
+         * Advancing only the opposite side wastes the remaining I/O. */
         if (!next) {rc=-CZ_EHOSTUNREACH;break;}
+        /* A long walk can require more than 220 cells even without side
+         * trips. Allow the larger budget only while one side keeps closing
+         * the gap by at least half a cell within 64 selections. */
+        int col=(int)(next->key&65535)-(int)(walk_key&65535);
+        int row=(int)(next->key>>16)-(int)(walk_key>>16);
+        double left=hypot(col*p->w-s->goal.east,row*p->h-s->goal.north);
+        if (left+p->w/2<remain[d]) {
+            remain[d]=left;
+            last_progress=turn;
+        } else if (turn-last_progress>=64) {
+            rc=-CZ_ENOSPC;
+            break;
+        }
+        next->visits++;
         next->rank=JP_UNSET;
         const u8 *r=walk_row(next->key);
         if (!r || !r32(r+28)) {
@@ -286,7 +384,7 @@ static int jp_far(cz_map_point_t from,cz_map_point_t to,cz_map_point_t *out,int 
         rc=jp_build(&g,&part,1);
         if (!rc) {
             jp_visit_t *v=cz_calloc(g.count,sizeof *v);
-            rc=v?far_expand(p,d,next->key,&part,&g,v):-CZ_ENOMEM;
+            rc=v?far_expand(p,d,next,&part,&g,v):-CZ_ENOMEM;
             cz_free(v);
         }
         cz_free(g.arcs);
@@ -302,6 +400,7 @@ static int jp_far(cz_map_point_t from,cz_map_point_t to,cz_map_point_t *out,int 
 done:
     for (unsigned i=0;i<FAR_BLOCKS;i++) cz_free(p->blocks[i]);
     for (int d=0;d<2;d++) cz_free(p->side[d].table);
+    cz_free(p->guide.field[0]);
     cz_free(p);
     return rc;
 }

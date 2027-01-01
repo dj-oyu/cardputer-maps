@@ -97,7 +97,7 @@ def walking(root, deep, search_dir=None):
                 require(off == end, f"{path} at {off}")
                 if deep:
                     data = inflate(f, length, size, crc)
-                    require(data.startswith((b"NET2", b"CHN2") if i else b"POI2"), path)
+                    require(data.startswith((b"NET2", b"CHN2", b"DNT2", b"DCH2") if i else b"POI2"), path)
                 end += length
             require(end == path.stat().st_size, path)
     if search_dir is not None or (root/"search.idx").exists():

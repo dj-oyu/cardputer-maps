@@ -330,6 +330,19 @@ within 20 km per axis of the active cell centre for the cached corridor. The pla
 detours. Station corridors and eligible elevator ways are included only when
 explicitly mapped. There is no floor selection or live gate information.
 
+### Arterial coverage
+
+The JWA2 converter now considers surface primary, secondary and tertiary
+ways even without an explicit foot tag. It rejects implicit access on
+motor roads, expressways, toll roads, ramps, trunk roads, tunnels,
+conditional or restricted ways and ambiguous or separately mapped
+sidewalks. For unmarked surface roads the speed tag must be absent or a
+number up to 60. Positive foot or sidewalk evidence can admit additional
+roads, including links. The converter records counts by road class and
+decision in walk2-sources.json. A missing tag is not proof that walking
+is permitted or safe. Respect posted signs. As before, only common OSM
+node IDs connect roads. A geometric crossing alone never creates a turn.
+
 ### JWA3 on SD
 
 Use the merged national JWA2 directory as input. Keep it on the PC for
@@ -339,6 +352,21 @@ reproducibility. This operation never downloads another OSM extract.
 python3 -B tools/maps/walk_layout.py --out build/japan-sd build/japan-walk
 CZ_MAPS_WALK_DIR=build/japan-sd make test
 ```
+
+Add `--compact` to the layout command for readers with DNT2 and DCH2
+support. This CPU-only packaging step tries a lossless transform on each
+graph and retains it only when the raw DEFLATE stream gets smaller. It
+keeps compressed replacements in PC memory until both passes finish.
+Older readers should use the original command. Regenerate search.idx
+after repacking because the JWA3 dataset tag changes.
+
+DNT2 and DCH2 represent NET2 and CHN2 respectively. Only the four-byte
+magic and vertex section change. Subtract the preceding pair of signed
+coordinates (initially zero) modulo 65536. In each block of up to 128
+pairs, store all interleaved x/y low bytes followed by their high bytes.
+The predictor carries across blocks. Check the CRC of this transformed
+stream, then reconstruct coordinates in place with a 512-byte buffer.
+Normal chain expansion, vertex validation and seam checks still apply.
 
 With Maps closed, copy uNNN.bin, walk3-license.txt and walk3-sources.json
 from the output into /sd/maps/japan/. Copy walk3.idx last. Install as a set.
@@ -359,7 +387,7 @@ Each file holds at most 4 MiB including its 16-byte JWS3 header. Within each
 2 by 2 group, POI blocks come first, then graph blocks. Groups follow Morton
 order. A group stays together whenever it fits. The packer verifies every
 source stream, then checks the index and compares the compressed bytes of
-the entire output. All 102819 streams are identical to the national input.
+the entire output. In the original non-compact run all 102819 streams were identical to the national input.
 SD files total 327113940 bytes including provenance, before FAT allocation.
 
 The long-distance cache retains one joined graph, keyed by grid origin,
@@ -431,15 +459,24 @@ planner cannot prepare its corridor within budget, the national reader
 uses a bounded bidirectional search. Coordinates are limited to ±600 km
 per axis. This is a representation limit, not guaranteed coverage.
 
-Each side settles a cell once. It ranks exits by cost plus four times
-the distance to the other endpoint. Inside each cell it explores the
+Each side can revisit a cell up to twice when a newly reachable exit
+may unlock another component. A 64-bit filter can cause extra revisits,
+but exact seam matching still applies. The search ranks exits by cost plus four times
+the distance to the other endpoint. For direct distances over 200 km it
+estimates remaining cost on a coarse grid from the existing index. Small
+uncompressed graphs receive a penalty so searches tend to stay near road
+networks. Eight sweeps in each direction use at most 630 kB of scratch
+space. This is a priority estimate only. Every returned segment must still
+be traced through the detailed graph. Inside each cell it explores the
 reachable graph, retaining predecessor chains for exits and freeing
 the local graph. Both the OSM ID and projected location (within two
 metres per axis) must agree at a join. The first meeting cell finishes
 the search. This can miss paths that require re-entering a cell through
 a different connected component. No additional files are needed.
 
-The search stops after 220 cell selections, 49,152 border IDs per side
+The selection budget is 50 plus one per 750 m of direct distance, clamped
+to 80–600. Exhausted frontiers and 64 selections without sufficient
+progress also end the search. Memory limits are 49,152 border IDs per side
 or 524,288 retained steps. Output above 4096 points is reduced in runs
 of up to 64 segments with tolerances of 1, 2, 4, 8 and 16 m. The length
 uses the original chain. Distances use the active tangent plane and are
@@ -458,8 +495,39 @@ cc -O2 -std=gnu11 -Iinclude -Iapps/maps tests/host/maps/jp_components.c -lm -lz 
 build/components WALK3
 ~~~
 
-For the 60,812-cell extract, Tokyo reached Yokohama in 14 decoded cells,
+For the original 60,812-cell extract and first planner, Tokyo reached Yokohama in 14 decoded cells,
 Utsunomiya in 150 and Takasaki in 117. The Odawara sample had no exit
 from the roads accessible within the 125 m endpoint radius. Shizuoka,
 Osaka and Mito had no component in common with Tokyo. These are properties
 of the converted extract and test points, not claims about real roads.
+
+
+### Arterial trial, Kanto, Chubu and Kansai
+
+Regenerate the regional JWA2 sets with merge IDs. Then run the merge,
+layout with `--compact`, and search index generation in that order.
+Use an empty output directory for each step. Input snapshots differ
+from the previous conversion, so total changes include OSM edits.
+
+| Three-region JWA3 | Ordinary | Compact |
+|---|---:|---:|
+| Original road selection | 160,822,591 B | 139,049,023 B |
+| Updated road selection | 183,268,065 B | 158,009,381 B |
+
+Sizes include index and shards, before FAT allocation and notices. All
+39,055 updated streams matched after reversing the compact transform.
+The host component check found a shared component from Tokyo to all
+three target stations. This check uses the actual graph and tests
+projected endpoint candidates within 125 m in each endpoint's cell.
+
+| Destination from Tokyo | Path | Unmapped end gap | Device median | Cells decoded |
+|---|---:|---:|---:|---:|
+| Shizuoka | 209,865 m | 5.0 m | 808 ms | 126 |
+| Osaka | 615,986 m | 7.8 m | 1,942 ms | 275 |
+| Mito | 129,769 m | 42.4 m | 462 ms | 65 |
+
+Three device runs per destination. The app closes the walking index and
+graph before each query. OS caches and CPU clock are not reset. Times
+cover the synchronous route call, including SD reads, excluding rendering.
+The start gap was 1 m. Mobile access, safe crossings and real-world
+travel times were not tested. A long route can include substantial detours.
