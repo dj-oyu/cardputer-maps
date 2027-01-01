@@ -11,6 +11,7 @@ import sys
 import tempfile
 from zlib import crc32
 
+from pack_header import probe
 from trial.pack_tokyo import ENTRY, BOUNDS, EXTENT, proj
 from trial.audit import check, records
 from vectors import HEADER, POI, VECTOR, WORD_BYTES, fnv1a
@@ -36,9 +37,11 @@ class Info:
     bounds: tuple = EXTENT
     zone: int = 9
     grid: tuple = None
+    version: int = 1
 
     def fields(self):
         identifier(self.name)
+        check(self.version in (1, 2), "unsupported pack version")
         check(0 < self.revision <= 0xffffffff, "revision must be a positive u32")
         lat, lon = self.origin
         check(abs(lat) <= 850000000 and abs(lon) <= 1800000000, "invalid geographic origin")
@@ -162,7 +165,7 @@ def metadata(root, info):
     size = payload.stat().st_size
     check(0 < size <= 512*1024*1024 and size % 4096 == 0, "payload size")
     trip = b""
-    if (root/"trip.bin").exists() or info.tokyo:
+    if (root/"trip.bin").exists() or (info.tokyo and info.version==1):
         check(info.tokyo, "trip requires Tokyo coordinates")
         trip = read(root/"trip.bin", 516)
         validate_trip(trip)
@@ -171,15 +174,24 @@ def metadata(root, info):
         validate_chunks(index, bounds, data, fields[:2])
         raw = META.pack(b"CMP1", 1, META.size, count, size, crc32(index), crc32(bounds),
                         crc32(data), crc32(trip), len(trip), *fields, 0)
-    return raw[:-4] + struct.pack("<I", crc32(raw[:-4]))
+    body = raw[:-4]
+    if info.version == 2:
+        body = body[:4] + struct.pack("<HH", 2, 128) + body[8:]
+        for name in EXTRAS:
+            data = read(root/name, 1024*1024) if (root/name).exists() else b""
+            body += struct.pack("<II", len(data), crc32(data))
+        body += bytes(8)  # detail profile, reserved
+    return body + struct.pack("<I", crc32(body))
 
 
 def verify(root):
-    raw = read(root/"pack.bin", META.size)
-    fields = META.unpack(raw)
-    check(fields[:3] == (b"CMP1", 1, META.size) and fields[-1] == crc32(raw[:-4]), "CMP1 header")
-    info = Info(fields[19].rstrip(b"\0").decode("ascii"), fields[18],
-                fields[12:14], fields[14:18], fields[20], fields[10:12])
+    raw = read(root/"pack.bin", 128)
+    name, version, revision, profile = probe(root/"pack.bin")
+    check(profile == 0, "intermediate profile requires a separate reader")
+    if version == 2:
+        check(all(p.name in ALLOWED and regular(p) for p in root.iterdir()), "unmanaged files")
+    fields = META.unpack_from(raw)
+    info = Info(name, revision, fields[12:14], fields[14:18], fields[20], fields[10:12], version)
     check(raw == metadata(root, info), "pack metadata mismatch")
     return info
 
@@ -214,7 +226,7 @@ def build(source, target, info, extras=None):
     target.parent.mkdir(parents=True, exist_ok=True)
     with staging(target.parent) as stage:
         copy(source, stage, FILES)
-        if info.tokyo:
+        if info.tokyo and (info.version==1 or (source/"trip.bin").exists()):
             copy(source, stage, ["trip.bin"])
         if extras is not None:
             files = [n for n in EXTRAS if (extras/n).exists()]
@@ -255,13 +267,45 @@ def managed(root, name):
     return info
 
 
+def compatible(old, new):
+    check(old.name == new.name and old.zone == new.zone and old.fields()[:4] == new.fields()[:4],
+          "changed coordinate system requires a different pack ID")
+    check(old.revision < new.revision, "revision must increase")
+
+
+def recover(sd, name):
+    root = directory(sd)
+    previous = root/(".prev-"+identifier(name))
+    check(previous.is_dir() and previous.resolve() == previous, "no safe previous pack")
+    old = managed(previous, name)
+    live = catalog(root).get(name)
+    if live:
+        try:
+            current = managed(live, name)
+        except (ValueError, struct.error):
+            # Preserve every file, including unknown files, for inspection.
+            quarantine = root/(".bad-"+name)
+            check(not quarantine.exists() and not quarantine.is_symlink(), "quarantine exists")
+            live.rename(quarantine)
+        else:
+            compatible(old, current)
+            clear(previous)
+            return current
+    target = root/name
+    check(not target.exists() and not target.is_symlink(), "occupied target")
+    previous.rename(target)
+    return managed(target, name)
+
+
 def install(source, sd):
     info = verify(source)
     root = directory(sd, True)
     installed = catalog(root)
+    previous = root/(".prev-"+info.name)
+    check(not previous.exists() and not previous.is_symlink(), "recover .prev- first")
     old = installed.get(info.name)
     if old:
-        check(managed(old, info.name).revision < info.revision, "revision must increase")
+        compatible(managed(old, info.name), info)
     else:
         check(len(installed) < 32, "pack limit exceeded")
     with staging(root) as stage:
@@ -269,12 +313,17 @@ def install(source, sd):
         check(verify(stage) == info, "copy failed")
         target = old or root/info.name
         if old:
-            previous = stage.with_name(".prev-"+info.name)
-            check(not previous.exists() and not previous.is_symlink(), "recover .prev- first")
             old.rename(previous)
         try:
             stage.rename(target)
         except OSError:
+            if old:
+                previous.rename(old)
+            raise
+        try:
+            check(managed(target, info.name) == info, "readback failed")
+        except (OSError, ValueError, struct.error):
+            target.rename(stage)
             if old:
                 previous.rename(old)
             raise
@@ -301,12 +350,16 @@ def main():
     b.add_argument("--bounds", type=int, nargs=4, metavar=("W","S","E","N"), default=EXTENT)
     b.add_argument("--zone", type=int, choices=[0,9], default=9)
     b.add_argument("--grid", type=int, nargs=2, metavar=("SDX","SDY"))
+    b.add_argument("--format", type=int, choices=(1, 2), default=1)
     b.add_argument("--extras", type=Path)
     commands.add_parser("check").add_argument("source", type=Path)
     i = commands.add_parser("install")
     i.add_argument("source", type=Path)
     i.add_argument("sd", type=Path)
     commands.add_parser("list").add_argument("sd", type=Path)
+    fix = commands.add_parser("recover")
+    fix.add_argument("sd", type=Path)
+    fix.add_argument("id")
     r = commands.add_parser("remove")
     r.add_argument("sd", type=Path)
     r.add_argument("id")
@@ -314,13 +367,15 @@ def main():
     try:
         if a.command == "build":
             info = Info(a.id, a.revision, tuple(a.origin), tuple(a.bounds), a.zone,
-                        tuple(a.grid) if a.grid else None)
+                        tuple(a.grid) if a.grid else None, a.format)
             build(a.source, a.output, info, a.extras)
             print(verify(a.output))
         elif a.command == "check":
             print(verify(a.source))
         elif a.command == "install":
             install(a.source, a.sd)
+        elif a.command == "recover":
+            print(recover(a.sd, a.id))
         elif a.command == "list":
             for name, path in sorted(catalog(directory(a.sd)).items()):
                 print(managed(path, name))

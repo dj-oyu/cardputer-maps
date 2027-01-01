@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 from zlib import crc32
 
+from dataclasses import replace
 import pack
 from pack_header import probe, Unsupported
 from trial.pack_tokyo import emit, key, OX, OY
@@ -34,6 +35,36 @@ class TestPack(unittest.TestCase):
             fixture(self.src)
         pack.build(self.src, self.out, self.info)
         self.live = self.sd/"maps"/"packs"/"north"
+
+    def test_v2(self):
+        poi = b"POI1"+struct.pack("<hh60s64s", 0, 0, b"Park", b"park")
+        (self.src/"places.bin").write_bytes(poi)
+        out = self.sd/"v2"
+        info = replace(self.info, version=2, revision=2)
+        pack.build(self.src, out, info, self.src)
+        self.assertEqual(pack.verify(out), info)
+        self.assertEqual(probe(out/"pack.bin"), ("north", 2, 2, 0))
+        pack.install(self.out, self.sd)
+        pack.install(out, self.sd)
+        self.assertEqual(pack.verify(self.live), info)
+        (out/"places.bin").write_bytes(poi.replace(b"Park", b"Cafe"))
+        with self.assertRaisesRegex(ValueError, "metadata"):
+            pack.verify(out)
+
+    def test_recover(self):
+        pack.install(self.out, self.sd)
+        backup = self.live.with_name(".prev-north")
+        self.live.rename(backup)
+        with self.assertRaisesRegex(ValueError, "recover"):
+            pack.install(self.out, self.sd)
+        self.assertEqual(pack.recover(self.sd,"north"), self.info)
+        self.live.rename(backup)
+        self.live.mkdir()
+        (self.live/"pack.bin").write_bytes(b"bad")
+        self.assertEqual(pack.recover(self.sd,"north"), self.info)
+        self.assertEqual((backup.with_name(".bad-north")/"pack.bin").read_bytes(), b"bad")
+        with self.assertRaisesRegex(ValueError,"coordinate"):
+            pack.compatible(self.info,replace(self.info,revision=2,origin=(0,0)))
 
     def test_layout(self):
         h = (self.out/"pack.bin").read_bytes()

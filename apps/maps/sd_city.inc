@@ -4,6 +4,9 @@ static bool *selected;
 static u8 *draw_passes;
 static u16 *building_order;
 static u64 *validated;
+/* ZIP rows can change slot, order and bounds between frames. Keep their
+ * source row number (including rows skipped by the neighbour filter). */
+static u16 *zip_rows;
 static cz_file_t *city_file;
 static unsigned stream_mode = 2, prepare_us, visible_chunks, building_triangles, stream_failures,
                 dma_seen;
@@ -33,12 +36,16 @@ static bool read_exact_file(const char *path, u8 *p, unsigned n) {
     return ok;
 }
 
+static void zip_stop(void);
+static void zip_clear(void);
 #include "pack.inc"
 
 static sd_cell_t neighbours[MAP_CELLS];
 static u8 *jp_data[MAP_CELLS];
 static unsigned jp_ram;
 #include "zip_cell.inc"
+#include "zip_cache.inc"
+#include "zip_worker.inc"
 static int shift_x[MAP_CELLS],shift_y[MAP_CELLS];
 static int jp_slot(int x,int y)
 {
@@ -47,10 +54,21 @@ static int jp_slot(int x,int y)
     return s<4 ? s+1 : s;
 }
 
+#include "zip_view.inc"
+static void visible_reset(void);
+static unsigned mounted_mask, centre_entries;
+static bool warm_pending;
+
 static void close_stream(void) {
-    if (jp_data[0]) sd_stream_close();
+    visible_reset();
+    warm_pending=false;
+    mounted_mask=centre_entries=0;
+    if (jp_data[0]) {
+        zip_predict(0,0,0,0);
+        sd_stream_close();
+    }
     for (int i=0;i<MAP_CELLS;i++) {
-        cz_free(jp_data[i]);
+        zip_release(jp_data[i]);
         jp_data[i]=NULL;
     }
     jp_ram=0;
@@ -63,19 +81,25 @@ static void close_stream(void) {
     memset(neighbours,0,sizeof neighbours);
     cz_free(validated);
     validated = NULL;
+    cz_free(zip_rows);
+    zip_rows=NULL;
     cz_free(idx);
     idx = chunk_bounds = NULL;
     city_file = NULL;
     active = -1;
 }
 static void init_crc(void) {
+    /* Only the map thread initializes this, before the first ZIP job.
+     * Later opens may overlap another core reading the same table. */
+    static bool ready;
+    if (ready) return;
     for (unsigned i = 0; i < 256; i++) {
         u32 x = i;
         for (int k = 0; k < 8; k++)
             x = (x >> 1) ^ ((x & 1) ? 0xedb88320u : 0);
         crc_table[i] = x;
     }
-
+    ready = true;
 }
 
 /* Append the visible border of a neighbour to the central cell. Offsets
@@ -89,46 +113,52 @@ static bool append_cell(const u8 *r, int dx, int dy, unsigned *used)
     int slot=jp_slot(dx,dy);
     int sx=(int)round(dx*2783*cos(pack->grid.lat_e7*(3.141592653589793/1800000000.0))*8);
     int sy=dy*22188;
-    char path[64];
-    snprintf(path,sizeof path,"/sd/maps/japan/g%03u.%s",r32(r+4),jp_zip ? "zip" : "bin");
-    cz_file_t *file;
-    if (cz_open(path,CZ_O_RDONLY,&file)<0) return false;
+    cz_file_t *file=NULL;
     unsigned base=pos+((38*n+4095u)&~4095u), start=*used;
-    u8 *tmp=cz_malloc(38*n);
-    u8 *payload=NULL;
-    if (!tmp || cz_fsize(file)>0x7fffffff) goto fail;
+    u8 *tmp=NULL, *payload=NULL;
+    const u8 *meta;
     if (jp_zip) {
-        if (bytes>16u*1024*1024 || bytes>80u*1024*1024-jp_ram) goto fail;
-        payload=cz_malloc(bytes);
-        if (!payload || !zip_cell(file,r,tmp,payload)) goto fail;
-        cz_close(file);
-        file=NULL;
+        if (bytes>80u*1024*1024-jp_ram) return false;
+        meta=zip_acquire(r,&payload);
+        if (!meta) return false;
         base=0;
-    } else if (base+bytes>cz_fsize(file) ||
-        cz_seek(file,pos,CZ_SEEK_SET)!=pos || cz_read(file,tmp,38*n)!=38*n ||
-        crc(tmp,32*n)!=r32(r+20) || crc(tmp+32*n,6*n)!=r32(r+24)) goto fail;
+    } else {
+        char path[64];
+        snprintf(path,sizeof path,"/sd/maps/japan/g%03u.bin",r32(r+4));
+        if (cz_open(path,CZ_O_RDONLY,&file)<0) return false;
+        tmp=cz_malloc(38*n);
+        if (!tmp || cz_fsize(file)>0x7fffffff || base+bytes>cz_fsize(file) ||
+            cz_seek(file,pos,CZ_SEEK_SET)!=pos || cz_read(file,tmp,38*n)!=38*n ||
+            crc(tmp,32*n)!=r32(r+20) || crc(tmp+32*n,6*n)!=r32(r+24)) goto fail;
+        meta=tmp;
+    }
     for (unsigned i=0;i<n;i++) {
-        u8 *q=tmp+32*i, *b=tmp+32*n+6*i;
+        const u8 *q=meta+32*i, *b=meta+32*n+6*i;
+        i16 xy[2];
+        bool shifted=q[8]==7 && slot;
         u32 size=r32(q+24),off=r32(q+20);
         if (!size || size>32768 || size>bytes || off>bytes-size ||
             (q[8]!=1 && q[8]!=7) || (q[8]==7 ? q[9]!=255 : q[9]>3)) goto fail;
         for (int a=0;a<2;a++)
             if ((i32)r32(q+a*4)<-9 || (i32)r32(q+a*4)>9) goto fail;
-        if (q[8]==7 && slot) {
+        if (shifted) {
             int x=(i16)r16(b)+sx/8,y=(i16)r16(b+2)+sy/8;
             int pad=520+r16(b+4);
             if (x<pack->grid.west-pad || x>pack->grid.east+pad ||
                 y<pack->grid.south-pad || y>pack->grid.north+pad) continue;
             if (x < -32768 || x>32767 || y < -32768 || y>32767) goto fail;
-            i16 xy[2]={(i16)x,(i16)y};
-            memcpy(b,xy,4);
+            xy[0]=(i16)x;
+            xy[1]=(i16)y;
         }
         if (*used>=65535) goto fail;
-        q[11]=(u8)slot;
+        u8 *dst=idx+32*(*used), *bounds=chunk_bounds+6*(*used);
+        __builtin_memcpy(dst,q,32);
+        dst[11]=(u8)slot;
+        if (zip_rows) zip_rows[*used]=(u16)i;
         off+=slot*MAP_CELL_BYTES;
-        memcpy(q+20,&off,4);
-        memcpy(idx+32*(*used),q,32);
-        memcpy(chunk_bounds+6*(*used),b,6);
+        __builtin_memcpy(dst+20,&off,4);
+        __builtin_memcpy(bounds,b,6);
+        if (shifted) __builtin_memcpy(bounds,xy,4);
         ++*used;
     }
     neighbours[slot]=(sd_cell_t){file,base,bytes};
@@ -141,7 +171,7 @@ static bool append_cell(const u8 *r, int dx, int dy, unsigned *used)
 fail:
     *used=start;
     cz_free(tmp);
-    cz_free(payload);
+    zip_release(payload);
     if (file) cz_close(file);
     return false;
 }
@@ -152,15 +182,24 @@ static bool mount_stream(void) {
         idx=cz_malloc(44u*65535);
         if (!idx) return false;
         chunk_bounds=idx+32u*65535;
+        if (jp_zip) zip_rows=cz_malloc(65535u*sizeof(*zip_rows));
         if (!append_cell(jp_find(x,y),0,0,&n)) goto bad;
         city_file=neighbours[0].file;
-        for (int dy=-1;dy<=1;dy++) for (int dx=-1;dx<=1;dx++)
-            if (dx || dy) append_cell(jp_find(x+dx,y+dy),dx,dy,&n);
+        if (jp_zip) {
+            /* The final camera is installed after switching packs. Resolve
+             * additional cells only when preparing the actual first view. */
+            centre_entries=n;
+            mounted_mask=1;
+            warm_pending=true;
+        } else {
+            for (int dy=-1;dy<=1;dy++) for (int dx=-1;dx<=1;dx++)
+                if (dx || dy) append_cell(jp_find(x+dx,y+dy),dx,dy,&n);
+        }
         pack->entries=n;
         selected=(bool *)(idx+38u*65535);
         draw_passes=idx+39u*65535;
         building_order=(u16 *)(void *)(idx+40u*65535);
-        validated=cz_calloc(n,sizeof(*validated));
+        if (!jp_zip) validated=cz_calloc(n,sizeof(*validated));
         stream_buildings=false;
         for (unsigned i=0;i<n;i++) if (idx[32*i+8]==7) stream_buildings=true;
         if (jp_zip) {
@@ -206,17 +245,17 @@ bad:
     return false;
 }
 static int chunk_origin(const u8 *q, int a) {
-    int v = 0;
-    for (int k = 0; k < 4; k++)
-        v |= ((q[10] >> (2 * k + a)) & 1) << k;
+    /* Extract the even or odd lane of the interleaved tile number. */
+    unsigned bits = (q[10] >> a) & 0x55u;
+    bits = (bits | (bits >> 1)) & 0x33u;
+    int v = (int)((bits | (bits >> 2)) & 15u);
     return (int)r32(q + a * 4) * 32768 + v * 2048 - (a ? pack->y : pack->x) +
            (active==NATIONAL ? (a ? shift_y[q[11]] : shift_x[q[11]]) : 0);
 }
 
 static bool in_view(unsigned i, bool city, cz_map_point_t c, cz_map_point_t d) {
     u8 *q = idx + 32 * i;
-    int x = chunk_origin(q, 0) / 8, y = chunk_origin(q, 1) / 8, z = 256;
-    int pad = q[8] == 2 ? 16 * cz_map_mpp4(cz_map_view.mpp) : 2;
+    int x,y,z,pad;
     if (q[8] == 7) {
         if (!city)
             return false;
@@ -224,11 +263,64 @@ static bool in_view(unsigned i, bool city, cz_map_point_t c, cz_map_point_t d) {
         y = (i16)r16(chunk_bounds + 6 * i + 2);
         z = 0;
         pad = r16(chunk_bounds + 6 * i + 4);
+    } else {
+        x = chunk_origin(q, 0) / 8;
+        y = chunk_origin(q, 1) / 8;
+        z = 256;
+        pad = q[8] == 2 ? 16 * cz_map_mpp4(cz_map_view.mpp) : 2;
     }
     if (x > c.east + d.east + pad || x + z < c.east - d.east - pad ||
         y > c.north + d.north + pad || y + z < c.north - d.north - pad)
         return false;
     return true;
+}
+
+#include "zip_visible.inc"
+
+/* A new mask changes only the view-local neighbour records. The central
+ * records and their validation stamps stay intact. The RAM stream borrows
+ * these arrays, so edits happen strictly between frames. */
+static void mount_visible(void)
+{
+    unsigned mask=zip_view_mask(&pack->grid);
+    if (mask==mounted_mask) return;
+    visible_reset();
+    for (int slot=1;slot<MAP_CELLS;slot++) {
+        zip_release(jp_data[slot]);
+        jp_data[slot]=NULL;
+        neighbours[slot]=(sd_cell_t){0};
+    }
+    jp_ram=neighbours[0].size;
+    unsigned x=pack->grid.lon_e7/250000,y=pack->grid.lat_e7/250000;
+    unsigned n=centre_entries;
+    for (int dy=-1;dy<=1;dy++) for (int dx=-1;dx<=1;dx++)
+        if ((dx || dy) && (mask & (1u<<jp_slot(dx,dy))))
+            append_cell(jp_find(x+dx,y+dy),dx,dy,&n);
+    if (validated)
+        memset(validated+centre_entries,0,(n-centre_entries)*sizeof(*validated));
+    pack->entries=n;
+    stream_buildings=false;
+    for (unsigned i=0;i<n;i++) if (idx[32*i+8]==7) { stream_buildings=true; break; }
+    mounted_mask=mask;
+}
+
+void cz_map_after_present(void)
+{
+    if (warm_pending && jp_data[0] && have_previous) {
+        warm_pending=false;
+        const cz_map_grid_t *g=&pack->grid;
+        int x=g->lon_e7/250000, y=g->lat_e7/250000;
+        /* Prefer the side closest to the viewport while stationary. */
+        cz_map_point_t d=cz_map_extent(168,CZ_MAP_HALF_H+8), c=cz_map_view.center;
+        int left=c.east-d.east-g->west, right=g->east-c.east-d.east;
+        int bottom=c.north-d.north-g->south, top=g->north-c.north-d.north;
+        int dx=0,dy=0;
+        if (CZ_MIN(left,right)<CZ_MIN(bottom,top)) dx=left<right?-1:1;
+        else dy=bottom<top?-1:1;
+        zip_warm(x,y);
+        /* Stationary views warm only the eight immediate neighbours. */
+        zip_prioritize(jp_find(x+dx,y+dy));
+    }
 }
 
 /* At 2 m/px the extra geometry is cheap enough to avoid a cold LOD switch.
@@ -268,12 +360,13 @@ static bool select_tiles(bool city, cz_map_point_t c, bool speculative) {
                                      : 3;
     if (lod == 1 && reference_lod)
         lod = 0;
-    else if (lod == 1 && adaptive_lod && reuse_detail(city, c, d)) {
+    else if (lod == 1 && !jp_data[0] && adaptive_lod && reuse_detail(city, c, d)) {
         lod = 0;
         if (!speculative)
             lod_reused = 1;
     }
-    for (unsigned i = 0; i < pack->entries; i++) {
+    for (unsigned k=0;k<visible_count;k++) {
+        unsigned i=visible_index(k);
         u8 *q = idx + 32 * i;
         if (!speculative)
             selected[i] = false;
@@ -357,6 +450,19 @@ static bool validate_selected(unsigned i) {
     const u8 *q = idx + 32*i;
     u32 offset = r32(q + 20), len = r32(q + 24);
     u64 revision = 0;
+    u8 *proof=NULL;
+    if (zip_rows) {
+        /* Only JPZ1 uses this path. Its view-local slot and translated
+         * offset never change the bytes, CRC, layer or validation origin.
+         * Bits 0..6 encode road/building passes; bit 7 means checked. */
+        if (!sd_stream_revision(offset,len)) return false;
+        unsigned slot=q[11];
+        proof=jp_data[slot]+neighbours[slot].size+zip_rows[i];
+        if (*proof) {
+            draw_passes[i]=*proof & 127;
+            return true;
+        }
+    }
     if (validated) {
         revision = sd_stream_revision(offset, len);
         if (!revision)
@@ -367,6 +473,7 @@ static bool validate_selected(unsigned i) {
     }
     if (!validate_chunk(i, sd_stream_data(offset, len), len))
         return false;
+    if (proof) *proof=128|draw_passes[i];
     if (validated)
         validated[i] = revision;
     return true;
@@ -385,8 +492,10 @@ static bool prepare_view(bool city) {
     view_unavailable=true;
     u64 t = cz_time_us();
     visible_chunks = building_triangles = dma_seen = triple_seen = lod_reused = 0;
+    if (jp_data[0]) mount_visible();
     sd_stream_begin();
     cz_map_point_t c = cz_map_view.center;
+    visible_prepare(pack->entries,c,cz_map_extent(168,CZ_MAP_HALF_H+8));
     building_radius=0;
     if (!select_tiles(city,c,false)) {
         if (active!=NATIONAL || !city) return false;
@@ -397,7 +506,20 @@ static bool prepare_view(bool city) {
             if (!building_radius) return false;
         }
     }
-    if (stream_mode && have_previous && previous_view.mpp == cz_map_view.mpp &&
+    if (jp_data[0]) {
+        /* Predict in map metres after rotation. The initial warm-up
+         * is scheduled only once the first frame has been presented. */
+        const cz_map_grid_t *g=&pack->grid;
+        int dx=have_previous ? c.east-previous_view.center.east : 0;
+        int dy=have_previous ? c.north-previous_view.center.north : 0;
+        int x=0,y=0;
+        if (dx || dy) {
+            x=(dx>0 && c.east>=g->east-900)-(dx<0 && c.east<=g->west+900);
+            y=(dy>0 && c.north>=g->north-900)-(dy<0 && c.north<=g->south+900);
+        }
+        if (dx || dy)
+            zip_predict(g->lon_e7/250000,g->lat_e7/250000,x,y);
+    } else if (stream_mode && have_previous && previous_view.mpp == cz_map_view.mpp &&
         previous_view.sine == cz_map_view.sine && previous_view.cosine == cz_map_view.cosine) {
         int dx = c.east - previous_view.center.east, dy = c.north - previous_view.center.north;
         if ((dx || dy) && dx >= -256 && dx <= 256 && dy >= -256 && dy <= 256) {
@@ -411,7 +533,8 @@ static bool prepare_view(bool city) {
     if (!sd_stream_prepare_partial())
         return false;
     prepare_us = cz_time_us() - t;
-    for (unsigned i = 0; i < pack->entries; i++) {
+    for (unsigned k=0;k<visible_count;k++) {
+        unsigned i=visible_index(k);
         if (!selected[i] || validate_selected(i)) continue;
         selected[i]=false;
         stream_failures++;
@@ -424,8 +547,8 @@ static bool prepare_view(bool city) {
     }
     if (visible_chunks && damaged_count) {
         unsigned i=0;
-        while (i<pack->entries && !selected[i]) ++i;
-        if (i==pack->entries) return false;
+        while (i<visible_count && !selected[visible_index(i)]) ++i;
+        if (i==visible_count) return false;
     }
     view_unavailable=false;
     return true;
@@ -438,6 +561,35 @@ static cz_map_pixel_t project_point(int x, int y, int h) {
     return (cz_map_pixel_t){160 + (((i64)x * v->cosine - (i64)y * v->sine) / 16384 + h / 6) / units,
                             CZ_MAP_CY - (((i64)x * v->sine + (i64)y * v->cosine) / 16384 + h / 2) / units};
 }
+/* Chunk radii include height in every direction. Before submitting a
+ * building, reject it only if every vertex lies beyond the same edge.
+ * Leave two pixels for shader rounding. The common in-view case takes
+ * one vertex, and a mesh spanning the viewport still goes through. */
+static bool mesh_outside(const u8 *xyz, unsigned n, int east, int north)
+{
+    const cz_map_view_t *v = &cz_map_view;
+    const int units = 2 * cz_map_mpp4(v->mpp);
+    /* Integer projection truncates towards zero. Compare at the first
+     * excluded pixel on each side, before dividing by the pixel scale. */
+    const int right = 163 * units;
+    const int top = (CZ_MAP_CY - CZ_MAP_TOP + 3) * units;
+    const int bottom = (CZ_MAP_BOTTOM - CZ_MAP_CY + 3) * units;
+    east -= 8 * v->center.east;
+    north -= 8 * v->center.north;
+    unsigned sides = 15;
+    for (unsigned i = 0; i < n; ++i, xyz += 6) {
+        i64 x = east + (i16)r16(xyz), y = north + (i16)r16(xyz + 2);
+        int h = (i16)r16(xyz + 4);
+        i64 dx = (x * v->cosine - y * v->sine) / 16384 + h / 6;
+        i64 dy = (x * v->sine + y * v->cosine) / 16384 + h / 2;
+        sides &= (dx <= -right) | ((dx >= right) << 1) |
+                 ((dy >= top) << 2) | ((dy <= -bottom) << 3);
+        if (!sides)
+            return false;
+    }
+    return true;
+}
+
 /* Render far buildings first for the oblique projection, independently
  * of their SD block and current compass bearing. */
 static unsigned building_count, drawn_count;
@@ -448,27 +600,34 @@ static int view_depth(unsigned i) {
 
 /* Sort signed depth descending. Flipping every bit except the sign bit
  * gives an ascending unsigned key, including for negative depths. */
-static unsigned depth_byte(unsigned i, unsigned shift) {
+static inline unsigned depth_byte(unsigned i, unsigned shift, bool north_up) {
+    if (north_up)
+        return ((r16(chunk_bounds + 6*i + 2) ^ 0x7fffu) >> shift) & 255u;
     return (((u32)view_depth(i) ^ 0x7fffffffu) >> shift) & 255u;
 }
 
 static void order_buildings(void) {
     building_count = drawn_count = 0;
-    for (unsigned i = 0; i < pack->entries; ++i)
+    unsigned limit=jp_data[0] ? visible_count : pack->entries;
+    for (unsigned k=0;k<limit;k++) {
+        unsigned i=visible_index(k);
         if (selected[i] && idx[32*i + 8] == 7)
             building_order[building_count++] = (u16)i;
+    }
     if (building_count < 2)
         return;
 
     /* CMP1 limits entries to 65535. The original four bytes per entry
      * hold two u16 lists, and even the final prefix sum fits in u16.
      * Stable low-to-high passes preserve pack order for equal depths.
-     * Four swaps leave the result at the original address. */
+     * An even number of swaps leaves the result at the original address. */
     u16 *src = building_order, *dst = building_order + pack->entries;
-    for (unsigned shift = 0; shift < 32; shift += 8) {
+    /* Positive scaling preserves signed Y order, including ties. */
+    bool north_up = !cz_map_view.sine && cz_map_view.cosine > 0;
+    for (unsigned shift = 0; shift < (north_up ? 16u : 32u); shift += 8) {
         u16 next[256] = {0};
         for (unsigned j = 0; j < building_count; ++j)
-            ++next[depth_byte(src[j], shift)];
+            ++next[depth_byte(src[j], shift, north_up)];
         unsigned base = 0;
         for (unsigned k = 0; k < 256; ++k) {
             unsigned n = next[k];
@@ -477,7 +636,7 @@ static void order_buildings(void) {
         }
         for (unsigned j = 0; j < building_count; ++j) {
             u16 i = src[j];
-            dst[next[depth_byte(i, shift)]++] = i;
+            dst[next[depth_byte(i, shift, north_up)]++] = i;
         }
         u16 *swap = src;
         src = dst;
@@ -486,6 +645,76 @@ static void order_buildings(void) {
 }
 
 static cz_map_pixel_t projected_vertices[2048];
+#if __has_include(<cz/smp.h>)
+#include <cz/smp.h>
+#endif
+
+/* The map thread owns the camera and the sorted list until the join.
+ * Each item reads only pinned geometry and writes distinct verdicts. */
+enum { MESH_BATCH = 512, MESH_GROUP = 32 };
+static struct mesh_ref {
+    const u8 *xyz;
+    int east, north;
+    u16 nv, nt;
+} meshes[MESH_BATCH];
+static bool outside[MESH_BATCH];
+
+static void project_meshes(void *arg, int item, int core)
+{
+    (void)core;
+    unsigned first = item * MESH_GROUP;
+    unsigned end = CZ_MIN(first + MESH_GROUP, *(const unsigned *)arg);
+    for (unsigned i = first; i < end; ++i) {
+        const struct mesh_ref *m = &meshes[i];
+        outside[i] = mesh_outside(m->xyz, m->nv, m->east, m->north);
+    }
+}
+
+static bool submit_meshes(unsigned n)
+{
+    unsigned groups = (n + MESH_GROUP - 1) / MESH_GROUP;
+#if __has_include(<cz/smp.h>)
+    if (groups > 1)
+        cz_parallel_for(groups, project_meshes, &n);
+    else
+#endif
+        for (unsigned i = 0; i < groups; ++i) project_meshes(&n, i, 0);
+
+    /* GL stays on the caller, in stable depth order. */
+    for (unsigned i = 0; i < n; ++i) {
+        if (outside[i]) continue;
+        const struct mesh_ref *m = &meshes[i];
+        int vx = m->east, vy = m->north;
+        unsigned nv = m->nv, nt = m->nt, before = building_triangles;
+        const u8 *xyz = m->xyz, *a = xyz + 6 * nv;
+        if (!map_mesh(xyz, a, nt, vx, vy))
+            return false;
+#if defined(CZ_MAP_BENCH) && defined(CZ_V3D_STALL_BENCH)
+        cz_map_pixel_t *p = projected_vertices;
+        /* Legacy visible triangle statistics only. */
+        for (unsigned j = 0; j < nv; j++, xyz += 6)
+            p[j] = project_point(vx + (i16)r16(xyz), vy + (i16)r16(xyz + 2),
+                                 (i16)r16(xyz + 4));
+        for (unsigned j = 0; j < nt; j++) {
+            const u8 *f = a + 8 * j;
+            cz_map_pixel_t t[3] = {p[r16(f)], p[r16(f + 2)], p[r16(f + 4)]};
+            if (((t[1].x - t[0].x) * (t[2].y - t[0].y) ==
+                     (t[2].x - t[0].x) * (t[1].y - t[0].y) ||
+                 (t[0].y < CZ_MAP_TOP && t[1].y < CZ_MAP_TOP && t[2].y < CZ_MAP_TOP) ||
+                 (t[0].y >= CZ_MAP_BOTTOM && t[1].y >= CZ_MAP_BOTTOM && t[2].y >= CZ_MAP_BOTTOM) ||
+                 (t[0].x < 0 && t[1].x < 0 && t[2].x < 0) ||
+                 (t[0].x >= 320 && t[1].x >= 320 && t[2].x >= 320)))
+                continue;
+            building_triangles++;
+        }
+#else
+        building_triangles += nt;
+#endif
+        drawn_count += building_triangles != before;
+    }
+    return true;
+}
+
 static bool draw_stream(bool city) {
     if (!prepare_view(city))
         return false;
@@ -505,15 +734,20 @@ static bool draw_stream(bool city) {
                 return false;
             used_v3d = city;
         }
-        unsigned limit = pass == 7 ? building_count : pack->entries;
+        unsigned pending = 0;
+        unsigned limit = pass == 7 ? building_count : visible_count;
         for (unsigned slot = 0; slot < limit; slot++) {
-            unsigned i = pass == 7 ? building_order[slot] : slot;
+            unsigned i = pass == 7 ? building_order[slot] : visible_index(slot);
             if (!selected[i] || !(draw_passes[i] & (1u << (pass - 1))))
                 continue;
             u8 *q = idx + 32 * i;
             if (q[8] != (pass < 7 ? 1 : pass == 7 ? 7 : 2))
                 continue;
-            int x = chunk_origin(q, 0), y = chunk_origin(q, 1);
+            int x = 0, y = 0;
+            if (pass != 7) {
+                x = chunk_origin(q, 0);
+                y = chunk_origin(q, 1);
+            }
             const u8 *a = sd_stream_data(r32(q + 20), r32(q + 24));
             if (!a)
                 return false;
@@ -550,7 +784,6 @@ static bool draw_stream(bool city) {
                     continue;
                 }
                 if (pass == 7) {
-                    unsigned before = building_triangles;
                     int vx = (int)r32(a + 8) - pack->x, vy = (int)r32(a + 12) - pack->y;
                     if (active==NATIONAL) {
                         vx+=shift_x[q[11]];
@@ -560,32 +793,13 @@ static bool draw_stream(bool city) {
                     if (nv > 2048)
                         return false;
                     const u8 *xyz = a + 20;
-                    a = xyz + 6 * nv;
-                    if (!map_mesh(xyz, a, nt, vx, vy))
-                        return false;
-#if defined(CZ_MAP_BENCH) && defined(CZ_V3D_STALL_BENCH)
-                    /* Legacy visible triangle statistics only. */
-                    for (unsigned j = 0; j < nv; j++, xyz += 6)
-                        p[j] = project_point(vx + (i16)r16(xyz), vy + (i16)r16(xyz + 2),
-                                             (i16)r16(xyz + 4));
-                    for (unsigned j = 0; j < nt; j++) {
-                        const u8 *f = a + 8 * j;
-                        cz_map_pixel_t t[3] = {p[r16(f)], p[r16(f + 2)], p[r16(f + 4)]};
-                        if (((t[1].x - t[0].x) * (t[2].y - t[0].y) ==
-                                 (t[2].x - t[0].x) * (t[1].y - t[0].y) ||
-                             (t[0].y < CZ_MAP_TOP && t[1].y < CZ_MAP_TOP && t[2].y < CZ_MAP_TOP) ||
-                             (t[0].y >= CZ_MAP_BOTTOM && t[1].y >= CZ_MAP_BOTTOM && t[2].y >= CZ_MAP_BOTTOM) ||
-                             (t[0].x < 0 && t[1].x < 0 && t[2].x < 0) ||
-                             (t[0].x >= 320 && t[1].x >= 320 && t[2].x >= 320)))
-                            continue;
-                        building_triangles++;
+                    meshes[pending++] = (struct mesh_ref){xyz, vx, vy, nv, nt};
+                    a = xyz + 6 * nv + 8 * nt + 2 * (nv & 1);
+                    /* A file-backed scratch span expires on the next data call. */
+                    if (pending == MESH_BATCH || (!jp_data[0] && !count)) {
+                        if (!submit_meshes(pending)) return false;
+                        pending = 0;
                     }
-#else
-                    building_triangles += nt;
-#endif
-                    a += 8 * nt;
-                    drawn_count += building_triangles != before;
-                    a += 2 * (nv & 1);
                     continue;
                 }
                 int nv = a[14], nt = a[15];
@@ -614,6 +828,7 @@ static bool draw_stream(bool city) {
                     }
             }
         }
+        if (pending && !submit_meshes(pending)) return false;
     }
     return true;
 }

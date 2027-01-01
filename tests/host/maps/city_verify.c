@@ -64,8 +64,27 @@ static u8 disk[129*PAGE_SIZE];
 void *cz_malloc(size_t size) { return malloc(size); }
 void cz_free(void *p) { free(p); }
 u64 cz_time_us(void) { return 0; }
+bool cz_should_yield(void) { return false; }
 void cz_yield(void) {}
-i64 cz_fsize(cz_file_t *f) { (void)f; return sizeof disk; }
+static size_t mock_size=sizeof disk;
+i64 cz_fsize(cz_file_t *f) { (void)f; return mock_size; }
+int cz_stat(const char *path, cz_stat_t *st)
+{
+    assert(!strcmp(path,PACK_ROOT "/west/pack.bin"));
+    st->size=mock_size;
+    return 0;
+}
+int cz_open(const char *path,int flags,cz_file_t **out)
+{
+    static cz_file_t file;
+    assert(!strncmp(path,PACK_ROOT "/west/",sizeof(PACK_ROOT "/west/")-1));
+    assert(flags==CZ_O_RDONLY);
+    file.cursor=0;
+    *out=&file;
+    return 0;
+}
+int cz_close(cz_file_t *f) { (void)f; return 0; }
+void cz_ui_toast(const char *text,int ms) { (void)text; (void)ms; }
 i64 cz_seek(cz_file_t *f, i64 off, int whence)
 {
     assert(whence == CZ_SEEK_SET && off >= 0 && (u64)off <= sizeof disk);
@@ -225,14 +244,229 @@ static void check_neighbours(void)
     sd_stream_close();
 }
 
+static void check_zip_validation(void)
+{
+    /* A border mount omits two rows before this chunk. The next mount
+     * makes the same cell central and the source row moves to index 2. */
+    u8 payload[PAGE_SIZE+3]={0}, other[PAGE_SIZE+3]={0};
+    u8 records[3*32]={0}, passes[3]={0};
+    u16 origin[3]={2,1,2};
+    zip_rows=origin;
+    validated=NULL;
+    idx=records;
+    draw_passes=passes;
+    init_crc();
+    memcpy(payload,"GEO2",4);
+    payload[4]=1;
+    payload[18]=5;
+    idx[8]=1;
+    idx[11]=1;
+    put32(idx+20,MAP_CELL_BYTES);
+    put32(idx+24,LENGTH);
+    put32(idx+28,crc(payload,LENGTH));
+    neighbours[0].size=neighbours[1].size=PAGE_SIZE;
+    jp_data[0]=other;
+    jp_data[1]=payload;
+    assert(sd_stream_ram(neighbours,jp_data));
+    sd_stream_begin();
+    assert(sd_stream_prepare());
+    assert(validate_selected(0) && passes[0]==16);
+    assert(payload[PAGE_SIZE+2]==(128|16) && !payload[PAGE_SIZE]);
+    sd_stream_close();
+    jp_data[0]=payload;
+    jp_data[1]=other;
+    memcpy(idx+64,idx,32);
+    idx[64+11]=0;
+    put32(idx+64+20,0);
+    assert(sd_stream_ram(neighbours,jp_data));
+    sd_stream_begin();
+    assert(!validate_selected(2)); /* no hits before the stream is ready */
+    assert(sd_stream_prepare());
+    assert(validate_selected(2) && passes[2]==16);
+    assert(!validate_selected(0) && !other[PAGE_SIZE+2]);
+    sd_stream_close();
+    memset(neighbours,0,sizeof neighbours);
+    jp_data[0]=jp_data[1]=NULL;
+    zip_rows=NULL;
+    draw_passes=idx=NULL;
+}
+
+static void check_visible_rows(void)
+{
+    u8 records[3*32]={0}, bounds[3*6]={0};
+    idx=records;
+    chunk_bounds=bounds;
+    jp_data[0]=records;
+    for (int i=0;i<3;i++) idx[32*i+8]=7;
+    put32(bounds+6,1000);
+    put32(bounds+12,300);
+    cz_map_view.mpp=1;
+    cz_map_point_t d={180,90};
+    visible_prepare(3,(cz_map_point_t){0,0},d);
+    assert(visible_count==2 && visible_index(0)==0 && visible_index(1)==2);
+    visible_prepare(3,(cz_map_point_t){120,0},d);
+    assert(visible_center.east==0 && visible_count==2);
+    visible_prepare(3,(cz_map_point_t){1000,0},d);
+    assert(visible_count==1 && visible_index(0)==1);
+    visible_reset();
+    put32(bounds+6,0);
+    visible_prepare(3,(cz_map_point_t){1000,0},d);
+    assert(!visible_count);
+    jp_data[0]=NULL;
+    visible_prepare(3,(cz_map_point_t){0,0},d);
+    assert(visible_count==3 && visible_index(1)==1);
+    visible_reset();
+    idx=chunk_bounds=NULL;
+}
+
+static void check_mesh_edges(void)
+{
+    cz_map_view = (cz_map_view_t){.cosine=16384, .mpp=1};
+    u8 xyz[18] = {0};
+    assert(mesh_outside(xyz, 3, 8*163, 0));
+    assert(!mesh_outside(xyz, 3, 8*162, 0));
+    /* An elevated vertex brings the roof into view. */
+    assert(mesh_outside(xyz, 3, 0, -8*90));
+    xyz[16]=192;
+    assert(!mesh_outside(xyz, 3, 0, -8*90));
+    /* The edge spans the entire view even though both endpoints miss. */
+    put32(xyz, (u16)(-8*200));
+    put32(xyz+6, 8*200);
+    assert(!mesh_outside(xyz, 2, 0, 0));
+    cz_map_view.cosine=0;
+    cz_map_view.sine=16384;
+    assert(!mesh_outside(xyz, 2, 0, 0));
+    assert(mesh_outside(xyz, 2, 0, 8*170));
+
+    /* Differential check against the full pixel projection. */
+    const int scales[] = {-2, -1, 1, 2, 8, 16};
+    u32 seed = 99;
+    for (unsigned k = 0; k < CZ_ARRAY_SIZE(scales); ++k) {
+        cz_map_view = (cz_map_view_t){.mpp=scales[k], .cosine=13085, .sine=-9860};
+        for (unsigned t = 0; t < 4096; ++t) {
+            unsigned sides = 15, n = 1 + t % 3;
+            for (unsigned j = 0; j < n; ++j) {
+                for (int c = 0; c < 3; ++c) {
+                    seed = seed * 1664525u + 1013904223u;
+                    u16 v = (u16)((int)(seed >> 17) - 16384);
+                    xyz[6*j+2*c] = (u8)v;
+                    xyz[6*j+2*c+1] = v >> 8;
+                }
+                const u8 *a = xyz + 6*j;
+                cz_map_pixel_t at = project_point(113 + (i16)r16(a), -79 + (i16)r16(a+2),
+                                                  (i16)r16(a+4));
+                sides &= (at.x < -2) | ((at.x > 322) << 1) |
+                         ((at.y < CZ_MAP_TOP-2) << 2) | ((at.y > CZ_MAP_BOTTOM+2) << 3);
+            }
+            assert(mesh_outside(xyz,n,113,-79) == (sides != 0));
+        }
+    }
+}
+
+#if __has_include(<cz/smp.h>)
+void cz_parallel_for(int n, cz_par_fn fn, void *arg)
+{
+    /* Complete items out of order to check the join before drawing. */
+    while (n > 0) {
+        --n;
+        fn(arg, n, n % CZ_MAX_CORES);
+    }
+}
+#endif
+
+static unsigned expected;
+bool map_mesh(const u8 *xyz, const u8 *faces, unsigned count, int east, int north)
+{
+    assert(faces == xyz + 18 && count == 1 && east == 0);
+    assert(north == (int)expected);
+    expected += 2;
+    return true;
+}
+
+static void check_mesh_batches(void)
+{
+    static const u8 xyz[26] = {0};
+    cz_map_view = (cz_map_view_t){.cosine=16384, .mpp=1};
+    for (unsigned i = 0; i < MESH_BATCH; ++i)
+        meshes[i] = (struct mesh_ref){xyz, i % 2 ? 2000 : 0, i, 3, 1};
+    const unsigned sizes[] = {1, MESH_GROUP, MESH_GROUP + 1, MESH_BATCH};
+    for (unsigned i = 0; i < CZ_ARRAY_SIZE(sizes); ++i) {
+        expected = building_triangles = drawn_count = 0;
+        assert(submit_meshes(sizes[i]));
+        assert(expected == 2 * ((sizes[i]+1)/2));
+        assert(drawn_count == expected/2 && building_triangles == drawn_count);
+    }
+}
+
+static void check_headers(void)
+{
+    init_crc();
+    int error;
+    city_pack_t p={0};
+    memcpy(disk,"CMP1",4);
+    put32(disk+8,1);
+    put32(disk+12,4096);
+    put32(disk+60,1);
+    put32(disk+64,1);
+    put32(disk+68,9);
+    memcpy(disk+72,"west",4);
+    for (unsigned version=1;version<=2;version++) {
+        mock_size=version==1 ? 96 : 128;
+        put32(disk+4,version | (mock_size<<16));
+        if (version==2) {
+            put32(disk+92,5);
+            put32(disk+96,crc((const u8 *)"abcde",5));
+        }
+        put32(disk+mock_size-4,crc(disk,mock_size-4));
+        assert(read_pack(&p,"WEST",&error) && p.version==version && p.revision==9);
+        disk[12]^=1;
+        assert(!read_pack(&p,"west",&error) && error==1);
+        disk[12]^=1;
+    }
+    disk[4]=3;
+    assert(!read_pack(&p,"west",&error) && error==3);
+    cz_file_t f={0};
+    city_file=&f;
+    pack=&p;
+    mock_size=5;
+    memcpy(disk,"abcde",5);
+    assert(!strcmp(cz_map_optional("places.bin","fallback"),PACK_ROOT "/west/places.bin"));
+    assert(!*cz_map_optional("graph.bin","fallback"));
+    p.checked=p.valid=0;
+    disk[0]='f';
+    assert(!*cz_map_optional("places.bin","fallback"));
+    city_file=NULL;
+    pack=NULL;
+    memset(disk,0,128);
+    mock_size=sizeof disk;
+}
+
 int main(void)
 {
+    check_headers();
     pack = &packs[0];
+    check_mesh_edges();
+    check_mesh_batches();
     check_order(1);
     check_order(67);
     check_order(65535);
     check_validation();
     check_neighbours();
+    /* The packed Morton byte has only 256 possible values. */
+    city_pack_t temp={0};
+    city_pack_t *saved=pack;
+    pack=&temp;
+    for (int code=0;code<256;code++) for(int axis=0;axis<2;axis++) {
+        u8 row[32]={0};
+        row[10]=code;
+        int lane=0;
+        for(int k=0;k<4;k++) lane|=((code>>(2*k+axis))&1)<<k;
+        int shift=active==NATIONAL ? (axis?shift_y[0]:shift_x[0]) : 0;
+        assert(chunk_origin(row,axis)==lane*2048+shift);
+    }
+    pack=saved;
+    check_zip_validation();
+    check_visible_rows();
     puts("Maps stable building order and page validation lifetime passed");
     return 0;
 }

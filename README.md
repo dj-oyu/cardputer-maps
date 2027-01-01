@@ -33,6 +33,7 @@ Prepare [CMP1 city packs](docs/modules/maps-cmp1.md) on a PC and install
 them under /maps/packs/ on the card. Close Maps before installing,
 updating or removing packs. Reopen Maps to rescan. Use **A** to select
 a pack. **G** toggles EXT 5V and Cap LoRa GNSS. **H** shows both states.
+With a walking destination, **Enter** resumes GPS following. Maps reroutes after three consecutive fixes more than 30 m off the route.
 Search and walking directions are available in packs with places and a walking graph.
 Directions from your position require a fix inside the map.
 Use an OS that isolates GPIO15 receiver traffic from the shell.
@@ -41,7 +42,7 @@ Roads and buildings use GL by default. **3** toggles buildings.
 The local map fills 320 × 158 pixels below the OS title and scale.
 **I/O** zoom from 0.25 to 2,000 m/px, using the offline atlas above 8 m/px. With the national index installed, pan across Japan and zoom in at the destination.
 Select a search result with **S** and **Enter** to see its name and distance on the right.
-**B** lists bookmarks. Use A to add, D to delete and Enter to jump.
+**B** lists bookmarks. Use A to add, D to delete and Enter to jump. The national map shares one list across Japan. **Y** opens the old list for the current cell.
 **W** clears the pin. **Q/E** rotate by 15°, **0** resets
 north up and **U** toggles course up. **Tab** toggles the HUD.
 Press **H** for controls and **H** or **Esc** to close them.
@@ -72,3 +73,16 @@ of Git. Software is [MIT](LICENSE). Map data has separate terms.
 * © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL
 * [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/), public domain
 * [Project PLATEAU](https://www.mlit.go.jp/plateau/faq/), MLIT building data for Tokyo and Sapporo adapted for the map
+
+### Nearby search in Japan
+Install the [optional navigation files](docs/modules/maps-japan.md#nearby-search-and-walking) to search for facilities and plan short walks across neighboring national map cells. Coverage depends on the installed extracts. Use **S** for search and **L** for directions.
+
+Japan navigation supports longer city walks across cells. Use **R** to set the start, **O** to zoom out, pan and press **W** at the destination. See [walking across map cells](docs/USAGE.md#walking-across-map-cells).
+
+## Navigation tools
+
+Press **K** for map diagnostics, nationwide search, GPS recording and replay,
+resume settings and return to destination. **J** enables Japanese walking
+cues on systems with speech models. [Usage and privacy](docs/USAGE.md#map-tools-and-privacy)
+covers the saved view and private recordings. See [search](docs/modules/maps-search.md)
+and [SD installation](docs/modules/maps-japan.md).

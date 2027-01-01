@@ -30,6 +30,13 @@ class TestRegion(unittest.TestCase):
         self.info = pack.Info("bay",1,(-330000000,1510000000),(-500,-400,1000,400),0)
 
     @patch("builtins.print")
+    def test_detail_v2(self, _):
+        from dataclasses import replace
+        region.create(self.source, self.target, replace(self.info,version=2))
+        self.assertEqual(pack.verify(self.target).version,2)
+        self.assertTrue(all((self.target/name).exists() for name in pack.EXTRAS))
+
+    @patch("builtins.print")
     def test_address(self, _):
         self.source.write_text(BAY.replace('v="Pier"/>',
             'v="Pier"/><tag k="addr:full" v="1 Station Road"/>'))

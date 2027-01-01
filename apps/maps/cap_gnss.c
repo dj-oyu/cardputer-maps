@@ -244,9 +244,10 @@ static int capstat(cz_tty_t *tty, int argc, char **argv)
     }
     unsigned v[8];
     cap_gnss_stats(v);
+    unsigned satellites=receiver.sats;
     if (test) cap_gnss_close();
-    cz_tty_printf(tty, "cap rx=%u valid=%u rmc=%u gga=%u fixes=%u drops=%u status=%u restore_error=%u\n",
-                  v[0], v[1], v[2], v[3], v[4], v[5], v[6], (unsigned)restore_error);
+    cz_tty_printf(tty, "cap rx=%u valid=%u rmc=%u gga=%u fixes=%u drops=%u status=%u restore_error=%u sats=%u\n",
+                  v[0], v[1], v[2], v[3], v[4], v[5], v[6], (unsigned)restore_error, satellites);
     return restore_error || (test && !(v[2] || v[3]));
 }
 CZ_SHELL_CMD(capstat, "capstat [test] - receive-only GNSS counters (24 s test)", capstat);

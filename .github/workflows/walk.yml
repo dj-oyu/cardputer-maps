@@ -1,0 +1,30 @@
+name: Japan walking data
+on:
+  workflow_dispatch:
+  push:
+    branches: ['ci/walk-regions-v2']
+permissions:
+  contents: read
+jobs:
+  convert:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        area: [kanto, hokkaido, kansai, chubu, kyushu, tohoku, chugoku, shikoku]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m pip install --only-binary=:all: osmium==4.0.2
+      - run: python3 -uB tools/maps/walk_job.py ${{ matrix.area }}
+      - uses: actions/upload-artifact@v6
+        with:
+          name: walk-${{ matrix.area }}-${{ github.run_attempt }}
+          path: build/walk/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error

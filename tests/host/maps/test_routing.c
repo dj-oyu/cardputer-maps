@@ -1,10 +1,85 @@
 #include "routing.h"
 #include "steps.h"
+#include "follow_route.h"
 #include <assert.h>
 #include <stdio.h>
 
+static void follow_route(void)
+{
+    cz_walk_follow_t state={0};
+    cz_map_gnss_t fix={.valid=true,.last_ms=1000};
+    cz_map_point_t start={-70,0}, pin={100,180}, pos=start;
+    cz_map_point_t path[]={{0,0},{0,0},{100,0},{100,100}};
+    int n=0, m=200;
+#define UPDATE() cz_walk_update(&state,pos,pin,path,&n,&m,&fix)
+    assert(UPDATE()); /* Initial fix, then failed search. */
+    n=-CZ_ENOENT;
+    fix.last_ms+=9999;
+    assert(!UPDATE());
+    fix.last_ms++;
+    assert(UPDATE());
+    n=4;
+    /* A station entrance can be more than 30 metres from the platform. */
+    for (int i=0;i<4;i++) {
+        fix.last_ms+=1000;
+        assert(!UPDATE() && state.outside==0 && n==4 && m==200);
+    }
+    pos=(cz_map_point_t){40,3};
+    fix.last_ms+=1000;
+    assert(!UPDATE() && n==3 && m==160 && path[0].east==40 && path[0].north==0);
+    pos.east=36; /* Do not extend an already consumed edge. */
+    assert(!UPDATE() && m==160);
+    pos=(cz_map_point_t){90,31};
+    fix.last_ms+=1000;
+    assert(!UPDATE() && n==2 && path[0].east==100 && path[0].north==31 && m==69);
+    pos=(cz_map_point_t){100,100};
+    assert(!UPDATE() && n==1 && m==0);
+    pos=pin;
+    fix.last_ms+=1000;
+    assert(!UPDATE() && state.outside==0);
+
+    pos=(cz_map_point_t){131,100};
+    fix.last_ms+=1000;
+    assert(!UPDATE() && state.outside==1);
+    fix.last_ms+=100;
+    assert(!UPDATE() && state.outside==1);
+    fix.hdop10=51;
+    assert(!UPDATE() && !state.outside);
+    fix.hdop10=10;
+    assert(!UPDATE() && state.outside==1);
+    fix.last_ms+=3000;
+    assert(!UPDATE() && state.outside==1);
+    fix.valid=false;
+    assert(!UPDATE() && !state.outside);
+    fix.valid=true;
+    assert(!UPDATE() && state.outside==1);
+    pos.east=130;
+    assert(!UPDATE() && !state.outside);
+    pos.east=140;
+    for (int i=1;i<=3;i++) {
+        fix.last_ms+=1000;
+        assert(UPDATE()==(i==3));
+    }
+    assert(state.pin.east==pin.east && state.pin.north==pin.north && !state.outside);
+    n=0;
+    assert(!UPDATE());
+    pin.north++;
+    assert(UPDATE());
+    /* A parallel return leg is closer, but more than 150 m ahead. */
+    path[0]=(cz_map_point_t){0,0};
+    path[1]=(cz_map_point_t){100,0};
+    path[2]=(cz_map_point_t){100,8};
+    path[3]=pin=(cz_map_point_t){0,8};
+    n=4; m=208;
+    pos=(cz_map_point_t){10,7};
+    cz_walk_begin(&state,path[0],pin,fix.last_ms);
+    assert(!UPDATE() && n==4 && m==198 && path[0].east==10 && path[0].north==0);
+#undef UPDATE
+}
+
 void test_routing(void)
 {
+    follow_route();
     cz_map_step_t steps[6];
     cz_map_point_t bends[]={{0,0},{0,12},{0,12},{13,12},{13,24},{13,0}};
     assert(cz_map_steps(bends,6,steps,6)==5);

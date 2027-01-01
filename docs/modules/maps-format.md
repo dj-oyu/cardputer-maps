@@ -1,7 +1,12 @@
 # Offline Maps storage contract
 
-Accepted design, 2026-12-30. The shipping converter and device still use
-[CMP1 v1](maps-cmp1.md). This document defines the next reader and writer.
+The device and PC now accept [CMP1 v1](maps-cmp1.md) and CMP1 v2
+detail packs. V2 generation is opt-in. The bounded PC probe recognises
+intermediate headers, but the city reader and installer reject that
+profile pending a zoom-specific renderer. The intermediate zoom and
+MCT1 catalogue sections describe planned extensions. Current national
+installs use [JPZ1 and JWA3](maps-japan.md), independent of the 32 local
+pack limit.
 It supersedes the [experimental catalogue proposal](maps-pack.md).
 Deploy a dual reader before enabling v2 output. Never rewrite installed
 data at app startup. Keep conversion and installation on the PC.

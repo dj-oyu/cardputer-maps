@@ -149,6 +149,7 @@ def main():
     parser.add_argument("source", type=Path, help="Local OSM XML file")
     parser.add_argument("target", type=Path, help="New CMP1 output directory")
     parser.add_argument("--id", required=True)
+    parser.add_argument("--format", type=int, choices=(1,2), default=1)
     parser.add_argument("--revision", type=int, default=1)
     parser.add_argument("--origin", type=float, nargs=2, required=True, metavar=("LAT", "LON"),
                         help="Centre in decimal degrees")
@@ -161,7 +162,7 @@ def main():
     args = parser.parse_args()
     try:
         info = pack.Info(args.id, args.revision, tuple(round(x*1e7) for x in args.origin),
-                         tuple(args.bounds), 0)
+                         tuple(args.bounds), 0, version=args.format)
         create(args.source, args.target, info, args.plateau, args.max_buildings)
         print(pack.verify(args.target))
     except (OSError, ValueError, OverflowError, struct.error, ET.ParseError) as exc:
