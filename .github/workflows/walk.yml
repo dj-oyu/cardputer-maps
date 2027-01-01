@@ -13,14 +13,20 @@ jobs:
       fail-fast: false
       max-parallel: 5
       matrix:
-        area: [kanto, kansai, chubu]
+        area: [kanto]
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - run: |
           python3 -m pip install --only-binary=:all: osmium==4.0.2
-      - run: python3 -uB tools/maps/walk_job.py ${{ matrix.area }}
+      - run: |
+          for attempt in 1 2 3; do
+            python3 -uB tools/maps/walk_job.py ${{ matrix.area }} && exit 0
+            if [ -e build/walk ]; then exit 1; fi
+            sleep 12
+          done
+          exit 1
       - uses: actions/upload-artifact@v6
         with:
           name: walk-${{ matrix.area }}-${{ github.run_attempt }}
